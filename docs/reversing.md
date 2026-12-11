@@ -142,5 +142,8 @@ Then:
    after the insertion; check the fields the overlay reads, live.
 3. Export (`symbols.py export re/symbols.json`) once nothing is missing, and
    commit: `re/symbols.json` is now of the new build.
-4. The overlay's own offsets and patterns (when it has some) are checked
-   against the new executable before it loads into the new game.
+4. The overlay's offsets (`include/game/offsets.hpp`): `kBuild` to the new
+   stamp, each `kVt*` to the RVA its vtable's name has in the new database,
+   and each pattern checked unique there (the capture refuses another build).
+   Then deploy and `tools/deploy.sh capture`, in an area: every check should
+   hold; one that does not points at what the patch moved.
