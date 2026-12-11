@@ -53,20 +53,20 @@ sym_stamp=$(python3 -I -c 'import json,sys; print("%08x" % int(json.load(open(sy
 [ "$sym_stamp" = "$old" ] || { echo "new_build: re/symbols.json is of build $sym_stamp, samples/current of $old" >&2; exit 1; }
 
 # One idat run: SCRIPT ARG... on DATABASE_OR_EXE, its log to $log_dir/<step>.log.
+# Its exit code is returned: what it means is the caller's (mechanical and
+# apply exit 1 with something to report, not on failure).
 idat() {
     local step=$1 target=$2; shift 2
     echo "new_build: $step"
-    if ! "$IDAT" -A -L"$log_dir/$step.log" -S"$*" "$target" >/dev/null 2>&1; then
-        echo "new_build: $step failed, see $log_dir/$step.log" >&2
-        return 1
-    fi
+    "$IDAT" -A -L"$log_dir/$step.log" -S"$*" "$target" >/dev/null 2>&1
 }
 
 mkdir -p "$log_dir"
 cp -n "$exe" "$new_dir/$NAME"
 
 if [ ! -f "$old_dir/shapes.json" ]; then
-    idat old-shapes "$old_dir/$NAME.i64" "$SYMBOLS" shapes "$old_dir/shapes.json"
+    idat old-shapes "$old_dir/$NAME.i64" "$SYMBOLS" shapes "$old_dir/shapes.json" ||
+        { echo "new_build: old-shapes failed, see $log_dir/old-shapes.log" >&2; exit 1; }
 fi
 
 # A new database: -o names it; the script runs once auto-analysis is done.
@@ -87,7 +87,8 @@ grep -E '^(types|port|apply):|^  not placed:' "$log_dir/apply.log" | tee "$new_d
 grep '^  not placed:' "$log_dir/apply.log" > "$new_dir/not_placed.txt" || true
 grep -q '^apply:' "$log_dir/apply.log" || { echo "new_build: apply did not finish, see $log_dir/apply.log" >&2; exit 1; }
 
-idat new-shapes "$new_dir/$NAME.i64" "$SYMBOLS" shapes "$new_dir/shapes.json"
+idat new-shapes "$new_dir/$NAME.i64" "$SYMBOLS" shapes "$new_dir/shapes.json" ||
+    { echo "new_build: new-shapes failed, see $log_dir/new-shapes.log" >&2; exit 1; }
 
 ln -sfn "$stamp" "$ROOT/samples/current"
 lost=$(wc -l < "$new_dir/not_placed.txt")

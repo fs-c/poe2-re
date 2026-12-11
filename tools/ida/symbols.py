@@ -248,6 +248,10 @@ def collect():
             continue
         if "name" not in sym and "comment" not in sym:
             continue  # a type the decompiler derived, not one we gave
+        base_sym = base_syms.get(rva)
+        if base_sym is not None and {k: v for k, v in sym.items() if k != "type"} == {
+                k: v for k, v in base_sym.items() if k != "type"}:
+            continue  # the baseline's, but for a type the decompiler derived
         if sym.get("name", "").startswith("j_") and "comment" not in sym:
             continue  # IDA names a thunk after its target: derived from ours
         ea = _image_base() + int(rva, 16)
@@ -367,7 +371,9 @@ class _Port:
             items = list(idautils.FuncItems(base + new_func))
             if index >= len(items):
                 continue
-            targets = [t - base for t in idautils.DataRefsFrom(items[index])]
+            # An `rva` operand ([rcx+rax*8+rva table]) refers to the image
+            # base too: not the global.
+            targets = [t - base for t in idautils.DataRefsFrom(items[index]) if t != base]
             if len(targets) == 1:
                 found.add(targets[0])
         return found.pop() if len(found) == 1 else None
