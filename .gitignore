@@ -1,0 +1,7 @@
+build/
+build-native/
+.cache/
+__pycache__/
+*.log
+# The game's executable and IDA's database of it: large, and the game's.
+samples/

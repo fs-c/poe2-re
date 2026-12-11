@@ -1,0 +1,13 @@
+- Build on Linux, run in the Windows guest: `tools/deploy.sh` (see README). `deploy.sh` (load) switches the game over to this build and exits 0 once the overlay draws, otherwise 1 with its status (`deploy.sh status` asks again). Deploys from several worktrees queue on a lock. After a change to `src/`, deploy and check `deploy.sh log` for `"ok":false`
+- Reversing (docs/reversing.md): IDA Pro through its MCP on `samples/current/PathOfExileSteam.exe.i64`, image base `0x140000000`; everything we write down (code, events, docs) cites RVAs (`ea - 0x140000000`), since the game runs at another base every start
+    - When a symbol, offset or type is confirmed, persist it in the database (rename, function comment saying how we know: `confirmed: ...` or `guess: ...`; a tentative name starts with `maybe_`) and save it. Before committing, export with `tools/ida/symbols.py` to `re/symbols.json`; the game's types live in `re/types.h` and are applied from there
+    - To find code: walk back from a known string's xrefs, from RTTI and vtables, or from an address the overlay logs (`PathOfExileSteam.exe+0x<rva>`)
+    - Repetitive sweeps (a string family, a class's vtable) may go to subagents, each with a narrow scope disjoint from the others'; review what they named before exporting
+    - After a patch (`deploy.sh exe` exits 1): `tools/ida/new_build.sh samples/incoming/PathOfExileSteam.exe` (database closed in the MCP), then find what it lists as not placed (docs/reversing.md)
+- Prefer facts from the game (its code, a live read) over guesses: confirm live rather than guessing, and when that needs the user in the game, write what captures it and give them the command to run when they see fit; never ask for timed live actions
+- Prefer unique `.text` AOB patterns to known sites over broad heap scans (for performance & robustness)
+- Don't shy away from refactoring, "make the change easy, then make the easy change"
+- It's better to fail early than to continue with dubious fallbacks/data, that way errors are noticed quickly and can be corrected before they compound
+- There should be one way of doing things, to make it clear what works and what doesn't
+    - If you're not certain a game feature behaves as expected, don't write speculative handling code; ask the user to test
+    - If you're implementing a new way of doing something, prefer not to keep the old way as a "fallback"

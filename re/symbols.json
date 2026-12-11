@@ -1,0 +1,4 @@
+{"image": {"format": 1, "image_base": "0x140000000", "timestamp": "0x6b1badc3"},
+ "symbols": [
+  {"comment": "The game window's procedure.\nconfirmed: the window's GWLP_WNDPROC before the overlay subclassed it (host subclass event, prev) [0x6b1badc3]", "kind": "func", "name": "game_wnd_proc", "rva": "0x121cd50", "shape": "ae7e633b13b0b6a8:15", "type": "LRESULT __fastcall game_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)"}
+]}
