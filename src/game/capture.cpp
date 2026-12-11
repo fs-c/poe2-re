@@ -743,6 +743,7 @@ void ui(Tally& t, const Found& f) {
         e.raw("open_panels", open + "]");
         e.add("inventory_open", visible(read_ptr(f.ui_root + o::kUiRootInventory)));
         e.add("stash_open", visible(read_ptr(f.ui_root + o::kUiRootStash)));
+        e.add("passive_tree_open", visible(read_ptr(f.ui_root + o::kUiRootPassiveTree)));
         // The panels the root holds: the visible ones, by offset.
         std::string panels = "[";
         int held = 0;

@@ -182,6 +182,7 @@ inline constexpr std::uint32_t kUiFlagVisible = 0x800;
 inline constexpr std::uint32_t kUiRootOpenPanels = 0x710;  // left, right (the inventory's)
 inline constexpr std::uint32_t kUiRootInventory = 0x748;  // the inventory panel (confirmed live)
 inline constexpr std::uint32_t kUiRootStash = 0x750;      // the stash panel (confirmed live)
+inline constexpr std::uint32_t kUiRootPassiveTree = 0x770;  // the passive tree (confirmed live)
 inline constexpr std::uint32_t kUiRootPanelsBegin = 0x748;
 inline constexpr std::uint32_t kUiRootPanelsEnd = 0xB18;  // inclusive
 

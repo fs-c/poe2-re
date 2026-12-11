@@ -102,7 +102,7 @@ in an area, paused and moving; 17 of 17 checks):
 - The walk layers are `cols*23/2` bytes by `rows*23` rows (72x75 tiles: 828 x 1725); the player's cell read 5 (open) in all four layers.
 - 122 inventories; id 1 is the 12x5 main inventory. The UI root's 136 children include named panels (`chat_box`, `WorldScreen`, `GenericItemContainer`, ...); `world+0x670` is not the player.
 - In town (17 of 17 again): entity map A held 131 objects (other players' characters, the town's portal), map B 186 doodads, so A is everything active, not only what is near. With the inventory open, the camera put the player at x = 836 rather than the centre: the view shifts for an open panel.
-- UI: the inventory opens as the right open panel (`UI root+0x718`) and is the panel at `+0x748`; the stash opens as the left one (`+0x710`) and is the panel at `+0x750`; the vendor's `NPCBuyWindow` (`+0x8C8`) was visible in neither slot. With both side panels open the player is centred again.
+- UI: the inventory opens as the right open panel (`UI root+0x718`) and is the panel at `+0x748`; the stash opens as the left one (`+0x710`) and is the panel at `+0x750`; the passive tree is the panel at `+0x770`, in neither slot; the vendor's `NPCBuyWindow` (`+0x8C8`) was visible in neither slot. With both side panels open the player is centred again.
 - Camera: Render+0x1B0 goes into the projection as stored (one capture with z 15.6 kept the player at the same screen height as the others; world.md).
 
 ## What this says about scope
@@ -139,8 +139,7 @@ event per check (globals, the_game, in_game_state, sessions, local_player,
 components, life, positioned, player, actor, buffs, stats, camera, tile_map,
 entities, ui, inventories), each with what it read and `ok`. Run it after a
 patch (once `include/game/offsets.hpp` is of the new build) and whenever a
-doc's claim is in doubt. Still to capture: the character and passive tree
-panels open, using a skill in an area (the Actor's action; no skills in
+doc's claim is in doubt. Still to capture: the character panel open, using a skill in an area (the Actor's action; no skills in
 town), and buffs (none were on).
 
 ## Engine facts so far
