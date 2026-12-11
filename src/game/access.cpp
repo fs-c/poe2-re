@@ -142,6 +142,18 @@ Roots read_roots() {
     return r;
 }
 
+bool control_visible(uintptr_t control) {
+    return control != 0 &&
+           (read<std::uint32_t>(control + o::kUiFlags).value_or(0) & o::kUiFlagVisible) != 0;
+}
+
+uintptr_t pause_screen(uintptr_t the_game) {
+    const uintptr_t escape =
+        read_ptr(the_game + o::kTheGameSlots + o::kTheGameSlotEscape * o::kSharedPtrSize);
+    const uintptr_t stored = read_ptr(escape + o::kEscapeStatePauseScreen);
+    return stored != 0 ? stored - o::kPauseScreenFromStored : 0;
+}
+
 std::optional<std::vector<NamedComponent>> components(uintptr_t entity) {
     const auto index = read_index(entity_type(entity));
     const auto comps = ptr_vector(entity + o::kObjectComponents, 256);

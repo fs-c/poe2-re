@@ -736,10 +736,6 @@ std::string control_json(uintptr_t c) {
                        ptr_vector(c + o::kUiChildren, 4096).size());
 }
 
-bool visible(uintptr_t c) {
-    return c != 0 && (read<std::uint32_t>(c + o::kUiFlags).value_or(0) & o::kUiFlagVisible) != 0;
-}
-
 void ui(Tally& t, const Found& f) {
     check(t, "ui", [&](Event& e, std::string& why) {
         if (!need(f.ui_root, "the UI root", why)) {
@@ -753,17 +749,33 @@ void ui(Tally& t, const Found& f) {
             open += (k ? "," : "") + (c == 0 ? std::string("null") : "{" + control_json(c) + "}");
         }
         e.raw("open_panels", open + "]");
-        e.add("inventory_open", visible(read_ptr(f.ui_root + o::kUiRootInventory)));
-        e.add("stash_open", visible(read_ptr(f.ui_root + o::kUiRootStash)));
-        e.add("passive_tree_open", visible(read_ptr(f.ui_root + o::kUiRootPassiveTree)));
-        e.add("character_open", visible(read_ptr(f.ui_root + o::kUiRootCharacter)));
+        e.add("inventory_open", control_visible(read_ptr(f.ui_root + o::kUiRootInventory)));
+        e.add("stash_open", control_visible(read_ptr(f.ui_root + o::kUiRootStash)));
+        e.add("passive_tree_open", control_visible(read_ptr(f.ui_root + o::kUiRootPassiveTree)));
+        e.add("character_open", control_visible(read_ptr(f.ui_root + o::kUiRootCharacter)));
+        e.add("world_map_open", control_visible(read_ptr(f.ui_root + o::kUiRootWorldMap)));
+        // The Esc menu (guess: the PauseScreen's visible flag), and what else
+        // might say so: the EscapeState's own flags.
+        const uintptr_t pause = pause_screen(f.the_game);
+        e.add("pause_menu_open", control_visible(pause));
+        e.raw("pause_screen", pause != 0 ? "{" + control_json(pause) + std::format(
+                                  ",\"flags\":\"0x{:x}\"}}",
+                                  read<std::uint32_t>(pause + o::kUiFlags).value_or(0))
+                                         : std::string("null"));
+        const uintptr_t escape = read_ptr(f.the_game + o::kTheGameSlots +
+                                          o::kTheGameSlotEscape * o::kSharedPtrSize);
+        std::uint8_t state_flags[5] = {};
+        read_bytes(escape + 0x208, state_flags, sizeof(state_flags));
+        e.raw("escape_state", std::format("{{\"vt\":\"0x{:x}\",\"bytes_208\":[{},{},{},{},{}]}}",
+                                          vt_rva(escape), state_flags[0], state_flags[1],
+                                          state_flags[2], state_flags[3], state_flags[4]));
         // The panels the root holds: the visible ones, by offset.
         std::string panels = "[";
         int held = 0;
         for (std::uint32_t at = o::kUiRootPanelsBegin; at <= o::kUiRootPanelsEnd; at += 8) {
             const uintptr_t c = read_ptr(f.ui_root + at);
             held += rva(read_ptr(c)) != 0 ? 1 : 0;
-            if (visible(c)) {
+            if (control_visible(c)) {
                 panels += (panels.size() > 1 ? "," : "") +
                           std::format("{{\"at\":\"0x{:x}\",{}}}", at, control_json(c));
             }
@@ -778,7 +790,7 @@ void ui(Tally& t, const Found& f) {
         for (std::size_t i = 0; i < children.size(); ++i) {
             const uintptr_t c = children[i];
             wrong_parent += read_ptr(c + o::kUiParent) == f.ui_root ? 0 : 1;
-            if (!visible(c)) {
+            if (!control_visible(c)) {
                 ++hidden;
                 continue;
             }

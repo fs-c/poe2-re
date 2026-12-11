@@ -17,9 +17,14 @@ InGameState (vtable 0x3662840, the state agent's)
        +0x4A0..         HUD menu buttons; +0x748.. +0xB18 panel pointers
                         (confirmed live [0x6b1c55aa]: +0x748 the inventory panel,
                         +0x750 the stash panel, +0x770 the passive tree,
-                        +0x780 the character panel, +0x8C8 NPCBuyWindow; 113 of
+                        +0x780 the character panel, +0x7C8 WorldScreen (the map
+                        menu), +0x8C8 NPCBuyWindow; 113 of
                         the 122 slots hold a control)
-Escape menu = States::EscapeState on the state stack; its UI is
+Escape menu: **not** on the state stack with the menu open (confirmed live
+  [0x6b1c55aa]: the stack held only the InGameState). `States::EscapeState`
+  (TheGame slot 3) builds its PauseScreen in `Activated` (vslot 9, 0x104dbf0)
+  and keeps `PauseScreen+0x2C8` at `+0xF40`, null while closed (live); the
+  map hides while that PauseScreen is visible. Its UI is
   UI::Controls::InGame::PauseScreen (ctor 0x30ebc0), loaded from
   Metadata/UI/InGameState/EscapeMenu.ui (HotCoolEscapeMenu.ui when the bool is set)
 ```

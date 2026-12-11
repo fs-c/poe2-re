@@ -33,6 +33,12 @@ inline constexpr std::uint32_t kTheGameSlotCount = 13;
 inline constexpr std::uint32_t kSharedPtrSize = 0x10;
 inline constexpr std::uint32_t kTheGameInGameState = 0x90;  // slot 4
 inline constexpr std::uint32_t kGameStateId = 0x209;        // u8, its slot
+// The Esc menu: TheGame's slot 3 is the EscapeState; its builder (0x104dbf0)
+// keeps PauseScreen+0x2C8 at +0xF40 (guess: that the PauseScreen's visible
+// flag says the menu is open).
+inline constexpr std::uint32_t kTheGameSlotEscape = 3;
+inline constexpr std::uint32_t kEscapeStatePauseScreen = 0xF40;
+inline constexpr std::uint32_t kPauseScreenFromStored = 0x2C8;
 
 // ---- InGameState (world.md, ui.md) ------------------------------------------
 
@@ -189,6 +195,7 @@ inline constexpr std::uint32_t kUiRootInventory = 0x748;  // the inventory panel
 inline constexpr std::uint32_t kUiRootStash = 0x750;      // the stash panel (confirmed live)
 inline constexpr std::uint32_t kUiRootPassiveTree = 0x770;  // the passive tree (confirmed live)
 inline constexpr std::uint32_t kUiRootCharacter = 0x780;    // the character panel (confirmed live)
+inline constexpr std::uint32_t kUiRootWorldMap = 0x7C8;     // WorldScreen, the map menu (confirmed live)
 inline constexpr std::uint32_t kUiRootPanelsBegin = 0x748;
 inline constexpr std::uint32_t kUiRootPanelsEnd = 0xB18;  // inclusive
 

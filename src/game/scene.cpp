@@ -24,11 +24,6 @@ double now_s() {
         .count();
 }
 
-bool visible(uintptr_t control) {
-    return control != 0 &&
-           (read<std::uint32_t>(control + o::kUiFlags).value_or(0) & o::kUiFlagVisible) != 0;
-}
-
 }  // namespace
 
 bool CameraView::project(float x, float y, float z, float dw, float dh, float* sx, float* sy) const {
@@ -108,12 +103,13 @@ const Scene& Reader::update(bool want_map) {
     s.camera.width = static_cast<float>(*cw);
     s.camera.height = static_cast<float>(*ch);
 
-    // Another state over the in-game one (a loading screen, a menu), or the
-    // passive tree, covers the view.
+    // Another state over the in-game one (a loading screen), the Esc menu,
+    // the world map or the passive tree covers the view.
     const uintptr_t stack_end = read_ptr(r.the_game + o::kTheGameStackEnd);
     const uintptr_t top = stack_end != 0 ? read_ptr(stack_end - o::kSharedPtrSize) : 0;
-    s.full_screen_panel =
-        top != r.in_game || visible(read_ptr(r.ui_root + o::kUiRootPassiveTree));
+    s.full_screen_panel = top != r.in_game || control_visible(pause_screen(r.the_game)) ||
+                          control_visible(read_ptr(r.ui_root + o::kUiRootWorldMap)) ||
+                          control_visible(read_ptr(r.ui_root + o::kUiRootPassiveTree));
 
     log_action(r.player);
     if (want_map) {

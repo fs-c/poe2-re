@@ -56,6 +56,12 @@ struct Roots {
 };
 [[nodiscard]] Roots read_roots();
 
+// The control's visible flag (UI::Controls::Control +0x168, 0x800).
+[[nodiscard]] bool control_visible(std::uintptr_t control);
+
+// The Esc menu's PauseScreen (TheGame's EscapeState), 0 when unreadable.
+[[nodiscard]] std::uintptr_t pause_screen(std::uintptr_t the_game);
+
 // An entity's components: the name literal each is registered under, and the
 // component.
 struct NamedComponent {
