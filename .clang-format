@@ -1,2 +1,3 @@
-BasedOnStyle: Chromium   
+BasedOnStyle: Chromium
 IndentWidth: 4
+ColumnLimit: 100
