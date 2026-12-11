@@ -13,6 +13,10 @@
 #   unload    unload the overlay (stops the running poe2-load)
 #   pull      copy the guest's event log and crash reports into build/guest/
 #   log [N]   the last N (default 40) lines of the newest event log file
+#   capture   have the overlay read what docs/game/ describes (game/capture)
+#             and print what it wrote (one "capture" event per check). Exit 0
+#             when every check held, 1 when some did not, 2 when nothing was
+#             read
 #   exe       is the game in the guest the build in samples/current? Exit 0
 #             when it is, 1 when the game was patched: its executable is then
 #             copied to samples/incoming/, for tools/ida/new_build.sh
@@ -111,6 +115,21 @@ status() { guest "$(newest_loader 'poe2-load-*.exe'); if (-not \$l) { 'status=no
 
 unload() { guest "$(newest_loader 'poe2-load*.exe'); if (\$l) { & \$l.FullName --unload; exit \$LASTEXITCODE }"; }
 
+# The running loader runs the capture; its events are in the newest log file,
+# written out within about a second (the log's flush).
+capture() {
+    local code=0
+    guest "$(newest_loader 'poe2-load-*.exe'); if (-not \$l) { 'capture: no loader in the guest'; exit 2 }; & \$l.FullName --capture; exit \$LASTEXITCODE" || code=$?
+    sleep 2
+    guest "\$f = Get-ChildItem build/events/*.jsonl -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+if (-not \$f) { 'deploy: no event log in the guest'; exit 1 }
+\$lines = @(Get-Content \$f.FullName | Where-Object { \$_ -match '\"ev\":\"capture\"' })
+\$begin = -1
+for (\$i = 0; \$i -lt \$lines.Count; \$i++) { if (\$lines[\$i] -match '\"what\":\"begin\"') { \$begin = \$i } }
+if (\$begin -ge 0) { '== ' + \$f.Name; \$lines[\$begin..(\$lines.Count - 1)] }"
+    return $code
+}
+
 load() {
     local h
     h=$(build_hash)
@@ -174,7 +193,8 @@ case "$cmd" in
     unload) lock; unload ;;
     pull)   pull ;;
     log)    show_log "$@" ;;
+    capture) lock; capture ;;
     exe)    check_exe ;;
-    -h|--help|help) sed -n '2,26p' "$0" ;;
+    -h|--help|help) sed -n '2,29p' "$0" ;;
     *)      echo "deploy: unknown command: $cmd (try --help)" >&2; exit 2 ;;
 esac

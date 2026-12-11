@@ -290,7 +290,11 @@ Stats.dat row 0x69 -> 0x6A, ids still row index + 1.
 - `g_resource_manager` walk: find `Data/Balance/Stats.dat` by hash in shard
   `h & 0xF`; check `+0x40 == 2`, `(rows_end - rows_begin) / 106 == 30149`,
   row 0's Id string. Confirms the hash, shard layout and loader layout.
-- Which class the player's `Stats+0x160` container is: read its vtable
+- **confirmed live [0x6b1c55aa]**: the player's `Stats` component is a `ClientInternalStats`; its
+  `+0x160` container is the second class (`maybe_stats_overlay_get`: own
+  pairs at `+0xF8`, parent at `+0xE8`), whose parent is another of that class,
+  whose parent is the main container (0x288 bytes). Live: 65, 181 and 299
+  stats; ids 240/241 held max life/mana (112/124). Was: which class the player's `Stats+0x160` container is: read its vtable
   (expect RVA 0x3b48af8), then `stats_container_get` semantics by reading a
   known stat (e.g. `base_maximum_life`, id = row index + 1 of that Id) and
   comparing with the UI. Does the player's container have a parent (+0xF8)

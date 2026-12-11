@@ -1,4 +1,5 @@
 #include "build_id.hpp"
+#include "game/capture.hpp"
 #include "host/crash.hpp"
 #include "host/overlay.hpp"
 
@@ -132,6 +133,41 @@ extern "C" __declspec(dllexport) DWORD WINAPI poe2_inproc_unload(LPVOID) {
     return poe2::overlay::uninstall_overlay() ? 0 : 1;
 }
 
+namespace {
+
+int capture_seh(int* failed, DWORD* code) {
+    __try {
+        *failed = poe2::game::capture();
+        return 1;
+    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+}  // namespace
+
+// One capture (game/capture.hpp) into the event log: 0 when every check held,
+// 1 when some did not, 2 when nothing was read (the overlay is not up, the
+// game is another build, or the capture faulted outside its guarded reads).
+extern "C" __declspec(dllexport) DWORD WINAPI poe2_inproc_capture(LPVOID) {
+    const auto status = static_cast<poe2::overlay::Status>(g_slot != nullptr ? g_slot->status : 0);
+    if (status != poe2::overlay::Status::Hooked && status != poe2::overlay::Status::Drawing) {
+        return 2;
+    }
+    int failed = 0;
+    DWORD code = 0;
+    poe2::crash_probe_enter();
+    const int r = capture_seh(&failed, &code);
+    poe2::crash_probe_leave();
+    if (r < 0) {
+        char note[96];
+        std::snprintf(note, sizeof(note), "capture raised 0x%08lX", code);
+        poe2::overlay::report_fault(note);
+        return 2;
+    }
+    return failed < 0 ? 2 : failed > 0 ? 1 : 0;
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
@@ -154,6 +190,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
                 g_slot->module = instance;
                 g_slot->unload = &poe2_inproc_unload;
                 g_slot->start = &poe2_inproc_start;
+                g_slot->capture = &poe2_inproc_capture;
                 copy_text(g_slot->build, sizeof(g_slot->build), poe2::kBuildId);
                 WideCharToMultiByte(CP_UTF8, 0, file, -1, g_slot->file, sizeof(g_slot->file),
                                     nullptr, nullptr);

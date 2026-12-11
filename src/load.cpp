@@ -31,6 +31,13 @@ constexpr wchar_t kGameDir[] = L"\\Path of Exile 2\\";
 constexpr wchar_t kStop[] = L"Global\\poe2-re-load-stop";
 constexpr wchar_t kRunning[] = L"Global\\poe2-re-load-running";
 constexpr wchar_t kReleased[] = L"Global\\poe2-re-load-released";
+// --capture asks the running loader (kCapture), which runs the overlay's
+// capture in the game and answers (kCaptured) with its code in the mirror.
+constexpr wchar_t kCapture[] = L"Global\\poe2-re-capture";
+constexpr wchar_t kCaptured[] = L"Global\\poe2-re-captured";
+// The capture in the game, and the answer to --capture.
+constexpr DWORD kCaptureMs = 60000;
+constexpr DWORD kCaptureAnswerMs = kCaptureMs + 10000;
 
 // How often the status is copied to kStatusName.
 constexpr DWORD kMirrorMs = 100;
@@ -44,6 +51,8 @@ constexpr DWORD kUnloadMs = 45000;
 struct Mirror {
     DWORD loader = 0;
     IpcSlot slot;
+    // The last capture's code (poe2_inproc_capture; 2 when it did not run).
+    volatile LONG capture_code = -1;
 };
 
 HANDLE g_stop = nullptr;
@@ -248,7 +257,8 @@ class Loader {
         if (mirror_ != nullptr) {
             UnmapViewOfFile(mirror_);
         }
-        for (HANDLE h : {slot_map_, mirror_map_, released_, running_, process_}) {
+        for (HANDLE h :
+             {slot_map_, mirror_map_, released_, running_, process_, capture_, captured_}) {
             if (h != nullptr) {
                 CloseHandle(h);
             }
@@ -298,7 +308,10 @@ class Loader {
         g_stop = CreateEventW(nullptr, TRUE, FALSE, kStop);
         released_ = CreateEventW(nullptr, TRUE, FALSE, kReleased);
         running_ = CreateMutexW(nullptr, FALSE, kRunning);
-        if (g_stop == nullptr || released_ == nullptr || running_ == nullptr) {
+        capture_ = CreateEventW(nullptr, FALSE, FALSE, kCapture);
+        captured_ = CreateEventW(nullptr, FALSE, FALSE, kCaptured);
+        if (g_stop == nullptr || released_ == nullptr || running_ == nullptr ||
+            capture_ == nullptr || captured_ == nullptr) {
             std::fprintf(stderr, "loader events failed (%lu)\n", GetLastError());
             return false;
         }
@@ -323,6 +336,34 @@ class Loader {
             return false;
         }
         return true;
+    }
+
+    // --capture: asks the running loader for a capture, and waits for its
+    // answer. Exit code 0 when every check held, 1 when some did not, 2 when
+    // nothing was read or no loader answered.
+    int request_capture() {
+        ResetEvent(captured_);
+        SetEvent(capture_);
+        if (WaitForSingleObject(captured_, kCaptureAnswerMs) != WAIT_OBJECT_0) {
+            ResetEvent(capture_);
+            std::printf("capture: no running loader answered\n");
+            return 2;
+        }
+        HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, poe2::overlay::kStatusName);
+        const auto* view = map != nullptr ? static_cast<const Mirror*>(MapViewOfFile(
+                                                map, FILE_MAP_READ, 0, 0, sizeof(Mirror)))
+                                          : nullptr;
+        const LONG code = view != nullptr ? view->capture_code : 2;
+        if (view != nullptr) {
+            UnmapViewOfFile(view);
+        }
+        if (map != nullptr) {
+            CloseHandle(map);
+        }
+        std::printf("capture: %s\n", code == 0   ? "every check held"
+                                      : code == 1 ? "some checks failed"
+                                                  : "nothing was read (see the event log)");
+        return code == 0 || code == 1 ? static_cast<int>(code) : 2;
     }
 
     // The mutex, once the old loader has gone.
@@ -446,11 +487,14 @@ class Loader {
     int run() {
         std::printf("Ctrl+C or close this window to unload.\n");
         SetConsoleCtrlHandler(on_ctrl, TRUE);
-        HANDLE wait[2] = {g_stop, process_};
+        HANDLE wait[3] = {g_stop, process_, capture_};
         DWORD which = WAIT_TIMEOUT;
-        while (which == WAIT_TIMEOUT) {
+        while (which == WAIT_TIMEOUT || which == WAIT_OBJECT_0 + 2) {
+            if (which == WAIT_OBJECT_0 + 2) {
+                capture();
+            }
             mirror();
-            which = WaitForMultipleObjects(2, wait, FALSE, kMirrorMs);
+            which = WaitForMultipleObjects(3, wait, FALSE, kMirrorMs);
         }
         if (which == WAIT_OBJECT_0 + 1) {
             std::printf("game exited\n");
@@ -466,6 +510,20 @@ class Loader {
         }
         std::printf("unloaded\n");
         return 0;
+    }
+
+    // The overlay's capture in the game; its code to the mirror, kCaptured set.
+    void capture() {
+        DWORD code = 2;
+        if (!remote_thread(process_, view_->capture, nullptr, kCaptureMs, &code)) {
+            std::printf("capture did not finish\n");
+            code = 2;
+        }
+        std::printf("capture: code %lu\n", code);
+        if (mirror_ != nullptr && mirror_->loader == GetCurrentProcessId()) {
+            InterlockedExchange(&mirror_->capture_code, static_cast<LONG>(code));
+        }
+        SetEvent(captured_);
     }
 
     // The overlay unloaded (poe2_inproc_unload), kReleased set, and the DLL
@@ -493,6 +551,8 @@ class Loader {
     HANDLE process_ = nullptr;
     HANDLE running_ = nullptr;
     HANDLE released_ = nullptr;
+    HANDLE capture_ = nullptr;
+    HANDLE captured_ = nullptr;
     HANDLE slot_map_ = nullptr;
     HANDLE mirror_map_ = nullptr;
     const IpcSlot* view_ = nullptr;
@@ -505,11 +565,18 @@ class Loader {
 
 }  // namespace
 
-// poe2-load [--unload | --status]: loads its poe2-inproc DLL into the game and
-// switches over to it from the loader already running, if any; --unload only
-// stops that one; --status says how the overlay in the game is doing.
+// poe2-load [--unload | --status | --capture]: loads its poe2-inproc DLL into
+// the game and switches over to it from the loader already running, if any;
+// --unload only stops that one; --status says how the overlay in the game is
+// doing; --capture has it write a capture to its event log.
 int wmain(int argc, wchar_t** argv) {
-    if (argc > 1 && std::wcscmp(argv[1], L"--status") == 0) {
+    const wchar_t* arg = argc > 1 ? argv[1] : L"";
+    if (argc > 2 || (argc > 1 && std::wcscmp(arg, L"--status") != 0 &&
+                     std::wcscmp(arg, L"--unload") != 0 && std::wcscmp(arg, L"--capture") != 0)) {
+        std::fprintf(stderr, "usage: poe2-load [--unload | --status | --capture]\n");
+        return 2;
+    }
+    if (std::wcscmp(arg, L"--status") == 0) {
         return status();
     }
     no_quick_edit();
@@ -517,8 +584,11 @@ int wmain(int argc, wchar_t** argv) {
     if (!loader.events()) {
         return 1;
     }
-    if (argc > 1 && std::wcscmp(argv[1], L"--unload") == 0) {
+    if (std::wcscmp(arg, L"--unload") == 0) {
         return loader.take_over() ? 0 : 1;
+    }
+    if (std::wcscmp(arg, L"--capture") == 0) {
+        return loader.request_capture();
     }
     const auto path = dll_path();
     if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {

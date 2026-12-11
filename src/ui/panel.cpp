@@ -1,6 +1,7 @@
 #include "ui/panel.hpp"
 
 #include "build_id.hpp"
+#include "game/image.hpp"
 #include "host/overlay.hpp"
 #include "host/parts.hpp"
 
@@ -67,7 +68,7 @@ void draw_panel() {
         }
     }
     ImGui::SeparatorText("game");
-    const auto& image = poe2::overlay::game_image();
+    const auto& image = poe2::game::image();
     ImGui::Text("pid %lu   base 0x%llx   size 0x%x", GetCurrentProcessId(),
                 static_cast<unsigned long long>(image.base), image.size);
     ImGui::Text("build stamp 0x%08x (%s)", image.timestamp, utc(image.timestamp).c_str());

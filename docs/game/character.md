@@ -43,8 +43,8 @@ for the simple ones):
 | 0x1A8 | life | `LifePool` 0x3a82e50 | +0x1DC / +0x1E0 |
 | 0x200 | mana | `ManaPool` 0x3a83398 | +0x234 / +0x238 |
 | 0x240 | energy shield | `EnergyShieldPool` 0x3a832a0 | +0x274 / +0x278 |
-| 0x298 | ? (stat 10951) | 0x3a83460 | not dumped |
-| 0x2E0 | ? (stat 28505) | 0x3a84390 | not dumped |
+| 0x298 | ? (stat 10951); live max 30, current 0 | 0x3a83460 | not dumped |
+| 0x2E0 | ? (stat 28505); live max 3000, current 0 | 0x3a84390 | not dumped |
 | 0x330 | ward | 0x3a83e58 | +0x364 / +0x368 |
 | 0x380 | divinity | 0x3a83fa0 | +0x3B4 / +0x3B8 |
 

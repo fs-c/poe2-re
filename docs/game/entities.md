@@ -247,7 +247,10 @@ vfunc `+0x1E0` (PoE 1 +0x188/+0x190), and the local player is a vector at world
 
 ## Open questions / to confirm live
 
-1. Which of the two maps holds the entities around the player: dump the sizes of
+1. **confirmed live [0x6b1c55aa]**: map A (`+0x10`) holds what is near and alive (18: the player, its
+   effects, a checkpoint, a chest; 17 within 150 cells), map B (`+0x20`) the
+   area's doodads (1089, across the area), as PoE 1's awake/sleeping. Every
+   node's object was a GameObject with `+0x88 == key`. Was: which of the two maps holds the entities around the player: dump the sizes of
    `world+0x740+0x10` and `+0x20` (map `+0x08` = size) in town and in a busy area.
    Also check that every node's `+0x28` object has vtable `0x3a7f338` (RVA) and
    `+0x88 == key`.

@@ -11,6 +11,8 @@ ImGui panel, the event log, and crash reports.
 - `src/load.cpp`: `poe2-load`, the loader
 - `src/host`: the DLL's lifetime, hooks, Present, the renderers, window input,
   the game's image
+- `src/game`: reading the game: its image, guarded reads, code patterns, the
+  offsets (`include/game/offsets.hpp`), the capture
 - `src/base`: the event log (plain C++, nothing of Windows or the game)
 - `src/ui`: the ImGui panel
 - `tools/deploy.sh`: build here, run in the guest
@@ -33,6 +35,7 @@ tools/deploy.sh                # build, switch the game over to it, wait until i
 tools/deploy.sh status         # how the overlay in the game is doing
 tools/deploy.sh unload
 tools/deploy.sh log 40         # the newest event log's last lines
+tools/deploy.sh capture        # the overlay checks docs/game/ against the game, prints what it read
 tools/deploy.sh pull           # event logs and crash reports to build/guest/
 tools/deploy.sh exe            # is the guest's game still the build in samples/current?
 ```

@@ -52,6 +52,7 @@ struct IpcSlot {
     HMODULE module = nullptr;
     LPTHREAD_START_ROUTINE unload = nullptr;
     LPTHREAD_START_ROUTINE start = nullptr;
+    LPTHREAD_START_ROUTINE capture = nullptr;  // poe2_inproc_capture
     volatile LONG status = 0;  // Status
     volatile LONG faults = 0;  // faults caught in the overlay's own code
     char build[96]{};          // kBuildId

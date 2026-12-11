@@ -1,6 +1,6 @@
 # The game: a map
 
-What we know about `PathOfExileSteam.exe` (build `0x6b1badc3`), by subsystem. Each file says how its facts are known (`confirmed`/`guess`) and what to check live. RVAs are relative to image base `0x140000000`.
+What we know about `PathOfExileSteam.exe`, by subsystem. Each file says how its facts are known (`confirmed`/`guess`) and what to check live. RVAs are relative to image base `0x140000000`, and are of build `0x6b1badc3` unless marked otherwise: the names in `re/symbols.json` are carried to each new build, the RVAs in these docs are not (look a name up in the database). Facts checked in the running game say so: **confirmed live [build]**.
 
 | File | Subsystem |
 |---|---|
@@ -75,11 +75,12 @@ g_the_game (0x4c12098; TheGame::get 0x133fe0)            control-flow.md
      +0x308    UI root (UserInterface_MouseAndKeyboard on PC)    ui.md
      +0x328    CameraController; Camera embedded at +0xA0 (world -> screen)
 g_session_holder (0x4c120b0)                              actions.md
-  +0x348       Sessions::ClientInstanceGameSession
+  +0x350       Sessions::ClientInstanceGameSession (+0x348: a new one, null in an area)
      +0x48     vector of Sessions::ClientInstanceSession, one per local player
                  use_skill (0x24eae00): move, skill, interaction -> packet 0x1B7
+                 +0x188 ClientPlayer, +0x198 ClientActor (both the player entity's)
                  +0x1B8 Items::InventorySet (the player's inventories)     character.md
-     +0x2270   a world too (vtable 0x35da050), the one the per-frame tick runs
+     +0x2270   the world the per-frame tick runs: the InGameState's (+0x290)
 
 GameObject (0x280 bytes, vtable 0x3a7f338)                entities.md
   +0x08 type resource (+0x08 metadata path, +0x28 GameObjectType: component name -> index)
@@ -88,10 +89,18 @@ GameObject (0x280 bytes, vtable 0x3a7f338)                entities.md
   (current action; skills at +0x9E0), Player, Positioned, Render, ...
 ```
 
-Not settled yet: the two worlds.
-- The world the in-game state holds (`+0x290`, vtable `0x3920708`) and the one the game session ticks (`+0x2270`, vtable `0x35da050`) have vtables that share 77 of 80 slots.
-- The `0x35da050` one is built by `0xd32a80`, which `maybe_States::InGameState::create_world` calls.
-- Whether the two pointers are the same object, or a world and its derived counterpart, is one live read away: compare the two pointers.
+Every link above is **confirmed live [0x6b1c55aa]** (`tools/deploy.sh capture`,
+in an area, paused and moving; 17 of 17 checks):
+
+- The world the game session ticks (`+0x2270`) is the in-game state's (`+0x290`), vtable `Game::ClientGameWorld::vftable`. The derived vtable `0x35da050` is another world's (built by `maybe_States::InGameState::create_world`; what for is open).
+- The game session is at `g_session_holder+0x350`, not `+0x348` as the code that creates it suggested.
+- The player's components are client subclasses where one exists: `ClientPlayer`, `ClientActor`, `ClientInternalStats`; `Life` is `Life`. Its 13 components: Positioned, Stats, Pathfinding, Buffs, Life, Animated, Player, PlayerClass, Inventories, Actor, Render, Targetable, BuffOrbs.
+- Life 104/112, mana 124/124, ES 28/28 matched the game; the pools at `+0x298` and `+0x2E0` read max 30 and 3000 (names open). Stats: three containers deep (65, 181, 299 stats); ids 240/241 held max life/mana.
+- Entity map A holds what is near and alive (18), map B the area's doodads (1089), as PoE 1's awake/sleeping.
+- At rest the player's world position is the centre of its grid cell, `(grid + 0.5) * 250/23`; moving, up to 1.5 cells off.
+- The camera projects the player (z = 0; Render+0x1B0 read 0) to (1280, 668) on 2560x1440: x centred, y 52 px above centre. The sign of z is still open (z was 0).
+- The walk layers are `cols*23/2` bytes by `rows*23` rows (72x75 tiles: 828 x 1725); the player's cell read 5 (open) in all four layers.
+- 122 inventories; id 1 is the 12x5 main inventory. The UI root's 136 children include named panels (`chat_box`, `WorldScreen`, `GenericItemContainer`, ...); `world+0x670` is not the player.
 
 ## What this says about scope
 
@@ -121,8 +130,14 @@ as PoE 1. Measured against what poe-re does:
   - the client's pathfinder internals (its entry point is found)
   - audio and rendering beyond the camera
 
-The next step is live: one overlay build that reads the chains above and
-logs them (the "to confirm live" lists), before code is built on them.
+`tools/deploy.sh capture` (`src/game/capture.cpp`) checks this map against
+the running game: the overlay walks the chains above and writes one `capture`
+event per check (globals, the_game, in_game_state, sessions, local_player,
+components, life, positioned, player, actor, buffs, stats, camera, tile_map,
+entities, ui, inventories), each with what it read and `ok`. Run it after a
+patch (once `include/game/offsets.hpp` is of the new build) and whenever a
+doc's claim is in doubt. Still to capture: town, a panel open (the `ui`
+children's `visible`), casting (the Actor's action), and buffs (none were on).
 
 ## Engine facts so far
 

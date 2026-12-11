@@ -1,0 +1,206 @@
+#pragma once
+
+// Where the game keeps what we read, for build kBuild (docs/game/*.md say how
+// each is known; re/types.h has the layouts). Sites in code are found by
+// pattern; offsets into objects are of this build only: the capture refuses
+// another (after a patch they are checked again, docs/reversing.md).
+
+#include <cstdint>
+#include <string_view>
+
+namespace poe2::game::off {
+
+// The PE TimeDateStamp of the build these are of.
+inline constexpr std::uint32_t kBuild = 0x6b1c55aa;
+
+// ---- Globals (sites in .text; RIP-relative disp32 at +3, 7-byte insn) ------
+
+// TheGame::get: `cmp [g_the_game], rbp; jnz; mov ecx, 0x148` (control-flow.md).
+inline constexpr std::string_view kTheGameAob =
+    "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 48 01 00 00";
+// session_holder_get: the same shape, the allocation 0x378 (actions.md).
+inline constexpr std::string_view kSessionHolderAob =
+    "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? 48 89 5C 24 30 B9 78 03 00 00";
+inline constexpr std::uint32_t kGlobalDisp = 3;
+inline constexpr std::uint32_t kGlobalInsnLen = 7;
+
+// ---- TheGame (control-flow.md) ---------------------------------------------
+
+inline constexpr std::uint32_t kTheGameStackBegin = 0x10;  // vector<shared_ptr<GameState>>
+inline constexpr std::uint32_t kTheGameStackEnd = 0x18;
+inline constexpr std::uint32_t kTheGameSlots = 0x50;  // [13] shared_ptr by state id
+inline constexpr std::uint32_t kTheGameSlotCount = 13;
+inline constexpr std::uint32_t kSharedPtrSize = 0x10;
+inline constexpr std::uint32_t kTheGameInGameState = 0x90;  // slot 4
+inline constexpr std::uint32_t kGameStateId = 0x209;        // u8, its slot
+
+// ---- InGameState (world.md, ui.md) ------------------------------------------
+
+inline constexpr std::uint32_t kInGameWorld = 0x290;         // ClientGameWorld*
+inline constexpr std::uint32_t kInGameWorldLoading = 0x4F8;  // the next area's, while loading
+inline constexpr std::uint32_t kInGameUiRoot = 0x308;  // valid while the byte at +0x318 is set
+inline constexpr std::uint32_t kInGameUiRootValid = 0x318;
+inline constexpr std::uint32_t kInGameCameraController = 0x328;
+
+// ---- Sessions (actions.md, character.md)
+// -------------------------------------
+
+// The game session in an area (confirmed live; session_from_handle reads it).
+// session_holder_create_game_session stores a new one at +0x348, null live.
+inline constexpr std::uint32_t kSessionHolderGameSession = 0x350;
+inline constexpr std::uint32_t kGameSessionInstanceSessions =
+    0x48;                                                       // vector<ClientInstanceSession*>
+inline constexpr std::uint32_t kGameSessionWorld = 0x2270;      // the world OnFrame ticks
+inline constexpr std::uint32_t kInstanceSessionPlayer = 0x188;  // Player component (guess)
+inline constexpr std::uint32_t kInstanceSessionActor = 0x198;   // Actor component
+inline constexpr std::uint32_t kInstanceSessionInventories = 0x1B8;  // InventorySet, embedded
+
+// ---- ClientGameWorld (entities.md, world.md, control-flow.md)
+// ----------------
+
+inline constexpr std::uint32_t kWorldLocalPlayers = 0x5D0;  // vector<GameObject*>
+inline constexpr std::uint32_t kWorldLocalPlayer = 0x670;   // guess
+inline constexpr std::uint32_t kWorldEntityManager = 0x740;
+inline constexpr std::uint32_t kWorldPaused = 0x8C0;  // u8: the tick's dt is 0
+inline constexpr std::uint32_t kWorldTileMap = 0x940;
+
+// EntityManager: two std::map<u32 id, GameObject*>.
+inline constexpr std::uint32_t kEntityMapA = 0x10;
+inline constexpr std::uint32_t kEntityMapB = 0x20;
+// MSVC std::map: {head, size}; a node {left, parent, right, color, is_nil, key,
+// value}.
+inline constexpr std::uint32_t kMapSize = 0x08;
+inline constexpr std::uint32_t kNodeLeft = 0x00;
+inline constexpr std::uint32_t kNodeParent = 0x08;
+inline constexpr std::uint32_t kNodeRight = 0x10;
+inline constexpr std::uint32_t kNodeIsNil = 0x19;
+inline constexpr std::uint32_t kNodeKey = 0x20;
+inline constexpr std::uint32_t kNodeValue = 0x28;
+
+// ---- GameObject (entities.md) -----------------------------------------------
+
+inline constexpr std::uint32_t kObjectType = 0x08;        // the .ot resource
+inline constexpr std::uint32_t kObjectComponents = 0x10;  // Component*[] begin, end at +0x18
+inline constexpr std::uint32_t kObjectWorld = 0x78;
+inline constexpr std::uint32_t kObjectId = 0x88;
+inline constexpr std::uint32_t kObjectFlags = 0x8C;
+inline constexpr std::uint32_t kObjectPositioned = 0x98;
+inline constexpr std::uint32_t kResourcePath = 0x08;  // std::wstring
+inline constexpr std::uint32_t kResourceData = 0x28;  // GameObjectType* for a .ot
+// GameObjectType: entries {const char* name literal, i32 index} of 16 bytes.
+inline constexpr std::uint32_t kTypeComponentIndex = 0x28;
+inline constexpr std::uint32_t kComponentIndexEntry = 0x10;
+inline constexpr std::uint32_t kComponentOwner = 0x08;
+
+// ---- Components
+// ---------------------------------------------------------------
+
+// Positioned (world.md)
+inline constexpr std::uint32_t kPositionedTeam = 0x1E0;
+inline constexpr std::uint32_t kPositionedTerrainHeight = 0x448;  // 0x7FFFFFFF unset
+inline constexpr std::uint32_t kPositionedGrid = 0x44C;           // i32 x, y
+inline constexpr std::uint32_t kPositionedWorld = 0x4B4;          // f32 x, y
+inline constexpr float kWorldPerGrid = 250.0f / 23.0f;
+inline constexpr float kWorldZPerHeight = -7.8125f;
+// Render (world.md): the entity's z (guess: read so, no writer found)
+inline constexpr std::uint32_t kRenderZ = 0x1B0;
+
+// Life (character.md): pools embedded; in each, max/current and reservation.
+inline constexpr std::uint32_t kLifeLife = 0x1A8;
+inline constexpr std::uint32_t kLifeMana = 0x200;
+inline constexpr std::uint32_t kLifeEs = 0x240;
+inline constexpr std::uint32_t kLifeUnknownA = 0x298;
+inline constexpr std::uint32_t kLifeUnknownB = 0x2E0;
+inline constexpr std::uint32_t kLifeWard = 0x330;
+inline constexpr std::uint32_t kLifeDivinity = 0x380;
+inline constexpr std::uint32_t kLifeSpirit = 0x3D0;  // vector of 40-byte entries
+inline constexpr std::uint32_t kPoolReservedFlat = 0x18;
+inline constexpr std::uint32_t kPoolReservedPct = 0x1C;  // 1/10000 of max
+inline constexpr std::uint32_t kPoolMax = 0x34;
+inline constexpr std::uint32_t kPoolCurrent = 0x38;
+
+// Buffs (character.md)
+inline constexpr std::uint32_t kBuffsList = 0x160;      // vector<BuffInstance*>
+inline constexpr std::uint32_t kBuffDefinition = 0x08;  // BuffDefinitions row, Id at +0
+inline constexpr std::uint32_t kBuffDuration = 0x18;    // guess
+inline constexpr std::uint32_t kBuffRemaining = 0x1C;
+inline constexpr std::uint32_t kBuffCharges = 0x40;  // i16
+
+// Player (character.md)
+inline constexpr std::uint32_t kPlayerName = 0x1B0;  // std::wstring
+inline constexpr std::uint32_t kPlayerExperience = 0x1E0;
+inline constexpr std::uint32_t kPlayerLevel = 0x20C;  // u8
+
+// Actor (actions.md)
+inline constexpr std::uint32_t kActorCurrentAction = 0x250;
+inline constexpr std::uint32_t kActorPathingAction = 0x258;
+inline constexpr std::uint32_t kActorQueuedAction = 0x260;
+inline constexpr std::uint32_t kActorStateFlags = 0x2B0;
+inline constexpr std::uint32_t kActionSkillId = 0x120;  // u16, 0x2909 = move
+
+// Stats (data.md)
+inline constexpr std::uint32_t kStatsContainer = 0x160;
+inline constexpr std::uint32_t kStatEntries = 0x1F0;  // begin, end at +0x1F8
+inline constexpr std::uint32_t kStatEntrySize = 40;   // i32 id +0, i32 value +8
+inline constexpr std::uint32_t kStatEntryValue = 0x08;
+inline constexpr std::uint32_t kStatParent = 0xF8;  // shared_ptr<StatContainer>
+// The player's container (confirmed live): its own sorted {i32 id, i32 value}
+// pairs, else its parent's (maybe_stats_overlay_get).
+inline constexpr std::uint32_t kStatOverlayPairs = 0xF8;  // begin, end at +0x100
+inline constexpr std::uint32_t kStatOverlayParent = 0xE8;
+
+// ---- Camera (world.md)
+// ------------------------------------------------------------
+
+inline constexpr std::uint32_t kControllerCamera = 0xA0;  // embedded
+inline constexpr std::uint32_t kControllerWorld = 0x98;
+inline constexpr std::uint32_t kCameraWorldToClip = 0xF0;  // float[16], row vectors
+inline constexpr std::uint32_t kCameraWidth = 0x260;
+inline constexpr std::uint32_t kCameraHeight = 0x264;
+
+// ---- Tile map (world.md)
+// ----------------------------------------------------------
+
+inline constexpr std::uint32_t kTileMapCols = 0x18;  // tiles; read as i32
+inline constexpr std::uint32_t kTileMapRows = 0x20;
+inline constexpr std::uint32_t kTileMapLayers = 0xD0;  // 4 x vector<u8>, 0x18 apart
+inline constexpr std::uint32_t kTileMapLayerStride = 0x18;
+inline constexpr std::uint32_t kTileMapLayerCount = 4;
+inline constexpr std::uint32_t kTileMapBytesPerRow = 0x130;
+inline constexpr int kCellsPerTile = 23;
+
+// ---- UI (ui.md)
+// -------------------------------------------------------------------
+
+inline constexpr std::uint32_t kUiChildren = 0x10;  // begin, end at +0x18
+inline constexpr std::uint32_t kUiName = 0x98;      // std::wstring
+inline constexpr std::uint32_t kUiParent = 0xB8;
+inline constexpr std::uint32_t kUiFlags = 0x168;
+inline constexpr std::uint32_t kUiFlagVisible = 0x800;
+
+// ---- Inventories (character.md)
+// ---------------------------------------------------
+
+inline constexpr std::uint32_t kInventorySetEntries = 0x168;  // {u32 id; Inventory*; ctrl}
+inline constexpr std::uint32_t kInventorySetEntrySize = 0x18;
+inline constexpr std::uint32_t kInventoryType = 0x144;
+inline constexpr std::uint32_t kInventoryCols = 0x150;
+inline constexpr std::uint32_t kInventoryRows = 0x154;
+inline constexpr std::uint32_t kInventoryItemCount = 0x190;
+
+// ---- What the docs expect objects' vtables to be (RVAs)
+// ----------------------------
+
+inline constexpr std::uint32_t kVtTheGame = 0x3434928;
+inline constexpr std::uint32_t kVtInGameState = 0x3662980;
+inline constexpr std::uint32_t kVtClientGameWorld = 0x3920868;
+inline constexpr std::uint32_t kVtGameSession = 0x3ab84f0;
+inline constexpr std::uint32_t kVtGameObject = 0x3a7f4d8;
+inline constexpr std::uint32_t kVtLife = 0x3a84610;
+// The player's components are client subclasses (confirmed live).
+inline constexpr std::uint32_t kVtPlayer = 0x3933018;  // ClientPlayer
+inline constexpr std::uint32_t kVtStatsComponent = 0x3abc710;  // ClientInternalStats
+inline constexpr std::uint32_t kVtStatContainer = 0x3b48ca8;
+inline constexpr std::uint32_t kVtStatOverlay = 0x3b48460;
+
+}  // namespace poe2::game::off

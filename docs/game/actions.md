@@ -33,11 +33,12 @@ index in `Packet+0x10`.
 - `g_session_holder` (`0x4c120b0`, object pointer of a `shared_ptr`; control
   block `0x4c120b8`), created by `session_holder_get` (`0x1345c0`, make_shared
   of 0x360 bytes, same shape as PoE 1's `GetOrCreateSessionHolder`).
-  - `holder+0x348`: `ClientInstanceGameSession*` (confirmed:
-    `session_holder_create_game_session` 0x186b2b0 stores it). Same offset as
-    PoE 1.
-  - `holder+0x350`: registry used by `session_from_handle` (`0x1343c0`) to
-    turn a local-player handle into its `ClientInstanceSession*` (confirmed).
+  - `holder+0x348`: where `session_holder_create_game_session` 0x186b2b0
+    stores a new `ClientInstanceGameSession*`; **null in an area** (**confirmed live [0x6b1c55aa]**).
+  - `holder+0x350`: **the game session in an area** (**confirmed live [0x6b1c55aa]**: its vtable is
+    `ClientInstanceGameSession`'s, one instance session at `+0x48`).
+    `session_from_handle` (`0x1343c0`) looks a local-player handle up in it.
+    Where the new session moves from `+0x348` to `+0x350` is not found yet.
 - `ClientInstanceGameSession+0x48/+0x50`: `vector<ClientInstanceSession*>`
   (one per local player; confirmed). The first one is the default target of
   packets whose index matches none.
@@ -253,8 +254,9 @@ found (open).
 
 ## Open questions / to confirm live
 
-- Read `g_session_holder -> +0x348 -> +0x48[0]` and check `+0x198` is the
-  local player's Actor (its `+8` the player entity) and `+0x181` = 0.
+- ~~Read `g_session_holder -> +0x348 -> +0x48[0]`~~ **confirmed live [0x6b1c55aa]**: `+0x350 -> +0x48[0]`;
+  its `+0x198` is the player's `ClientActor` and `+0x188` its `ClientPlayer`,
+  both owned by the player entity.
 - Actor: with the player idle / moving / casting, read `actor+0x250`,
   `action+0x120`, `action+0xF8 -> +0x40/+0x44` and the bitset at `+0x2B0`.
 - Call `use_skill(session, 0x20002909, 0, &grid, 0, 0, 0xFF)` from the game

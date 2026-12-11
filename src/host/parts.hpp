@@ -9,7 +9,6 @@
 //   dx11.cpp        drawing it with D3D11
 //   dx12.cpp        drawing it with D3D12 (the game's command queue found)
 //   input.cpp       the game window's subclass: input to ImGui
-//   game_image.cpp  the game's executable as loaded (base, size, build)
 //
 // Threads: the loader's remote threads (prepare, start, uninstall), the
 // game's render thread (Present), its window thread (the window procedure).
@@ -71,22 +70,6 @@ const char* file_base(const char* path);
 // renderer), `ok` false when it failed; the caller adds the rest, and writes
 // it to events().
 [[nodiscard]] poe2::Event host_event(const char* what, bool ok = true);
-
-// ---- game_image.cpp --------------------------------------------------------
-
-// The game's executable as loaded. Offsets into it are RVAs (address - base),
-// as in the IDA database of samples/ (docs/reversing.md).
-struct GameImage {
-    std::uintptr_t base = 0;
-    std::uint32_t size = 0;        // SizeOfImage
-    std::uint32_t timestamp = 0;   // the PE header's TimeDateStamp: the build
-    std::uint32_t text_rva = 0;    // .text
-    std::uint32_t text_size = 0;
-};
-// Read once from the process's main module (prepare). False when its headers
-// cannot be read.
-bool game_image_init();
-[[nodiscard]] const GameImage& game_image();
 
 // ---- hooks.cpp -------------------------------------------------------------
 

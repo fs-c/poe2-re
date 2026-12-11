@@ -3,6 +3,7 @@
 #include "parts.hpp"
 
 #include "base/event_log.hpp"
+#include "game/image.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -120,7 +121,7 @@ bool prepare_overlay() {
             GetModuleHandleW(L"GameOverlayRenderer64.dll") != nullptr,
         };
     }
-    if (!game_image_init()) {
+    if (!poe2::game::image_init()) {
         auto e = host_event("prepare", false);
         e.add("why", "the game's image headers are unreadable");
         events().write(std::move(e));
@@ -156,7 +157,7 @@ bool start_overlay() {
     g_event_scope.emplace(g_events);
     g_prepare_events.release(g_events);
     {
-        const GameImage& image = game_image();
+        const poe2::game::Image& image = poe2::game::image();
         auto e = host_event("start");
         e.add("pid", static_cast<std::uint32_t>(GetCurrentProcessId()));
         e.hex("image_base", image.base).hex("image_size", image.size);

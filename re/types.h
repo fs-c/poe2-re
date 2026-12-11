@@ -51,6 +51,7 @@ typedef struct ResourceShardEntry ResourceShardEntry;
 typedef struct SessionHolder SessionHolder;
 typedef struct StatContainer StatContainer;
 typedef struct StatEntry StatEntry;
+typedef struct StatOverlay StatOverlay;
 typedef struct StatPair StatPair;
 typedef struct StatSource StatSource;
 typedef struct StatVector StatVector;
@@ -220,6 +221,16 @@ typedef struct StatContainer {
     uint32_t* present_bits;         // 0x268 bit per stat id: may be held locally
     uint8_t  _270[0x18];
 } StatContainer;                    // 0x288
+// The player's Stats container (confirmed live [0x6b1c55aa]: ClientInternalStats+0x160,
+// and its parent): own stats, else the parent's. confirmed: maybe_stats_overlay_get
+typedef struct StatOverlay {
+    void*    vtable;                // 0x000
+    uint8_t  _008[0xE0];
+    struct StatOverlay* parent;     // 0x0E8 a StatOverlay or a StatContainer (shared_ptr)
+    void*    parent_ctrl;           // 0x0F0
+    StatPair* pairs_begin;          // 0x0F8 sorted by id
+    StatPair* pairs_end;            // 0x100
+} StatOverlay;
 
 // Plain sorted stat list. confirmed: stats_vector_get
 typedef struct StatPair { int32_t id; int32_t value; } StatPair;
@@ -551,8 +562,8 @@ struct InputActionQueueBase {         // KeyboardMouse is 0x220 bytes
 
 struct SessionHolder {                // 0x360 bytes
     uint8_t _000[0x348];
-    struct ClientInstanceGameSession *game_session;  // 0x348 (confirmed)
-    void *instance_sessions;          // 0x350: looked up by session_from_handle
+    struct ClientInstanceGameSession *new_game_session;  // 0x348 session_holder_create_game_session stores here; null in an area (confirmed live [0x6b1c55aa])
+    struct ClientInstanceGameSession *game_session;      // 0x350 the game session in an area; session_from_handle looks players up in it (confirmed live [0x6b1c55aa])
 };
 
 struct ClientInstanceGameSession {    // 0x2B08 bytes

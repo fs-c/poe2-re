@@ -1,13 +1,15 @@
-#include "parts.hpp"
+#include "game/image.hpp"
+
+#include "host/crash.hpp"
 
 #include <cstring>
 
-namespace poe2::overlay {
+namespace poe2::game {
 namespace {
 
-GameImage g_image;
+Image g_image;
 
-bool read_headers_seh(const std::uint8_t* base, GameImage* out) {
+bool read_headers_seh(const std::uint8_t* base, Image* out) {
     __try {
         const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
         if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
@@ -36,12 +38,12 @@ bool read_headers_seh(const std::uint8_t* base, GameImage* out) {
 
 }  // namespace
 
-bool game_image_init() {
+bool image_init() {
     if (g_image.base != 0) {
         return true;
     }
     const auto* base = reinterpret_cast<const std::uint8_t*>(GetModuleHandleW(nullptr));
-    GameImage image;
+    Image image;
     crash_probe_enter();
     const bool ok = base != nullptr && read_headers_seh(base, &image);
     crash_probe_leave();
@@ -51,8 +53,8 @@ bool game_image_init() {
     return ok;
 }
 
-const GameImage& game_image() {
+const Image& image() {
     return g_image;
 }
 
-}  // namespace poe2::overlay
+}  // namespace poe2::game

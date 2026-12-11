@@ -15,8 +15,9 @@ Names are those in the database; `maybe_` marks a guess.
 - Game states live in **TheGame** (`g_the_game`, 0x4c12098; PoE 1's name): a
   stack of `shared_ptr<GameState>` and 13 slots indexed by state id. The
   in-game state is slot 4: `*(TheGame+0x90)`.
-- The **area world** is a `Game::ClientGameWorld` (0x1D30 bytes, derived
-  vtable 0x35da050) at `ClientInstanceGameSession+0x2270`. Its per-tick
+- The **area world** is a `Game::ClientGameWorld` at
+  `ClientInstanceGameSession+0x2270`: the same object as `InGameState+0x290`,
+  vtable `Game::ClientGameWorld::vftable` (**confirmed live [0x6b1c55aa]**; not the derived 0x35da050). Its per-tick
   simulation step (the PoE 1 `Area_Tick` equivalent) is
   `maybe_Game::GameWorld::simulate` (0x2510190), run as a task of the
   `Simulation` stage.
@@ -270,8 +271,8 @@ probably `Game::GameWorld` methods (the base; **guess**).
    top id `*(u8*)(top+0x209)` at login, character select, loading, in game,
    with the Esc menu open. Check the id table (especially 0, 2, 5, 11, 12).
 2. `*(TheGame+0x90)` vtable == `0x3662840 + image_base` (InGameState).
-3. World: `w = *(ClientInstanceGameSession + 0x2270)`; vtable ==
-   0x35da050; byte `w+0x8C0` toggles when the game is paused (solo, Esc menu).
+3. World: `w = *(ClientInstanceGameSession + 0x2270)` **confirmed live [0x6b1c55aa]**: `== *(InGameState+0x290)`,
+   vtable `Game::ClientGameWorld::vftable`; byte `w+0x8C0` is 1 with the game paused.
 4. Thread of `maybe_Game::GameWorld::simulate` and of `InGameState::OnFrameNormal`
    (log `GetCurrentThreadId()` from both hooks); how many `simulate` calls per
    frame.

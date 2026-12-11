@@ -1,0 +1,837 @@
+#include "game/capture.hpp"
+
+#include "base/event_log.hpp"
+#include "game/image.hpp"
+#include "game/memory.hpp"
+#include "game/offsets.hpp"
+#include "game/pattern.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace poe2::game {
+namespace {
+
+using std::uintptr_t;
+namespace o = off;
+
+// What the checks found, for the ones after them. 0: not found.
+struct Found {
+    uintptr_t the_game = 0;
+    uintptr_t in_game = 0;
+    uintptr_t world = 0;  // InGameState's
+    uintptr_t camera_controller = 0;
+    uintptr_t ui_root = 0;
+    uintptr_t game_session = 0;
+    uintptr_t instance_session = 0;               // the first local player's
+    uintptr_t player = 0;                         // its entity
+    std::map<std::string, uintptr_t> components;  // the player's, by name
+    std::int32_t grid_x = 0, grid_y = 0;
+    float world_x = 0, world_y = 0;
+    bool has_position = false;
+};
+
+struct Tally {
+    int checks = 0;
+    int failed = 0;
+};
+
+// One check: `body(e, why)` adds what it read to the event and says whether
+// it matched; `why` says what did not.
+template <typename Body>
+void check(Tally& t, const char* what, Body&& body) {
+    auto e = events().event("capture");
+    e.add("what", what);
+    std::string why;
+    const bool ok = body(e, why);
+    e.add("ok", ok);
+    if (!ok) {
+        e.add("why", why.empty() ? std::string("?") : why);
+    }
+    events().write(std::move(e));
+    ++t.checks;
+    t.failed += ok ? 0 : 1;
+}
+
+bool need(uintptr_t v, const char* what, std::string& why) {
+    if (v == 0) {
+        why = std::string("needs ") + what;
+    }
+    return v != 0;
+}
+
+// The RVA of the vtable of `object` (0 when it is not in the image).
+std::uint32_t vt_rva(uintptr_t object) {
+    return rva(read_ptr(object));
+}
+
+// Adds `<key>_vt` and says whether it is `expected`.
+bool vt_is(Event& e, const char* key, uintptr_t object, std::uint32_t expected) {
+    const std::uint32_t r = vt_rva(object);
+    e.hex(std::string(key) + "_vt", r);
+    return r == expected;
+}
+
+// A number for JSON: null when it is not finite.
+std::string num(double v, int decimals = 1) {
+    return std::isfinite(v) ? std::format("{:.{}f}", v, decimals) : std::string("null");
+}
+
+std::string json_quoted(std::string_view s) {
+    std::string out;
+    json_string(out, s);
+    return out;
+}
+
+std::string object_path(uintptr_t object) {
+    return read_wstring(read_ptr(object + o::kObjectType) + o::kResourcePath).value_or("?");
+}
+
+// begin/end of a vector of pointers at `at`; empty when unreadable or absurd.
+std::vector<uintptr_t> ptr_vector(uintptr_t at, std::size_t max = 4096) {
+    const uintptr_t b = read_ptr(at);
+    const uintptr_t en = read_ptr(at + 8);
+    std::vector<uintptr_t> out;
+    if (b == 0 || en < b || (en - b) % 8 != 0 || (en - b) / 8 > max) {
+        return out;
+    }
+    out.resize((en - b) / 8);
+    if (!out.empty() && !read_bytes(b, out.data(), out.size() * 8)) {
+        out.clear();
+    }
+    return out;
+}
+
+// The values of a std::map<u32, T*> at `map` (in order), at most `max`.
+// False when the tree is not readable as one.
+bool map_values(uintptr_t map,
+                std::size_t max,
+                std::vector<std::pair<std::uint32_t, uintptr_t>>* out) {
+    const uintptr_t head = read_ptr(map);
+    const auto size = read<std::uint64_t>(map + o::kMapSize);
+    if (head == 0 || !size || *size > max) {
+        return false;
+    }
+    std::vector<uintptr_t> stack;
+    uintptr_t node = read_ptr(head + o::kNodeParent);  // the root
+    const auto nil = [](uintptr_t n) {
+        return n == 0 || read<std::uint8_t>(n + o::kNodeIsNil).value_or(1) != 0;
+    };
+    while ((!nil(node) || !stack.empty()) && out->size() <= *size) {
+        while (!nil(node)) {
+            stack.push_back(node);
+            node = read_ptr(node + o::kNodeLeft);
+            if (stack.size() > 64) {
+                return false;  // deeper than a red-black tree of that size
+            }
+        }
+        node = stack.back();
+        stack.pop_back();
+        out->emplace_back(read<std::uint32_t>(node + o::kNodeKey).value_or(0),
+                          read_ptr(node + o::kNodeValue));
+        node = read_ptr(node + o::kNodeRight);
+    }
+    return out->size() == *size;
+}
+
+void globals(Tally& t, uintptr_t* the_game, uintptr_t* session_holder) {
+    const auto global = [&](Event& e, const char* key, std::string_view aob, uintptr_t* out,
+                            std::string& why) {
+        std::string w;
+        const auto site = find_unique(aob, &w);
+        if (!site) {
+            why += std::string(key) + ": " + w + "; ";
+            return false;
+        }
+        const auto slot = rip_target(*site, o::kGlobalDisp, o::kGlobalInsnLen);
+        e.hex(std::string(key) + "_site", rva(*site));
+        e.hex(std::string(key), slot ? rva(*slot) : 0);
+        *out = slot ? read_ptr(*slot) : 0;
+        if (*out == 0) {
+            why += std::string(key) + " is null; ";
+        }
+        return *out != 0;
+    };
+    check(t, "globals", [&](Event& e, std::string& why) {
+        const bool a = global(e, "g_the_game", o::kTheGameAob, the_game, why);
+        const bool b = global(e, "g_session_holder", o::kSessionHolderAob, session_holder, why);
+        return a && b;
+    });
+}
+
+void the_game(Tally& t, Found& f) {
+    check(t, "the_game", [&](Event& e, std::string& why) {
+        if (!need(f.the_game, "g_the_game", why)) {
+            return false;
+        }
+        const bool vt = vt_is(e, "the_game", f.the_game, o::kVtTheGame);
+        const auto stack = ptr_vector(f.the_game + o::kTheGameStackBegin, 64);
+        // shared_ptr pairs: every other pointer is a state.
+        std::string states = "[";
+        for (std::size_t i = 0; i < stack.size(); i += 2) {
+            const auto id = read<std::uint8_t>(stack[i] + o::kGameStateId);
+            states += (i ? "," : "") + std::string("{\"id\":") + std::to_string(id.value_or(255)) +
+                      ",\"vt\":" + json_quoted(std::format("0x{:x}", vt_rva(stack[i]))) + "}";
+        }
+        e.raw("stack", states + "]");
+        std::string slots = "[";
+        for (std::uint32_t i = 0; i < o::kTheGameSlotCount; ++i) {
+            const uintptr_t s = read_ptr(f.the_game + o::kTheGameSlots + i * o::kSharedPtrSize);
+            slots += (i ? "," : "") +
+                     (s == 0 ? std::string("null") : json_quoted(std::format("0x{:x}", vt_rva(s))));
+        }
+        e.raw("slot_vts", slots + "]");
+        f.in_game = read_ptr(f.the_game + o::kTheGameInGameState);
+        const bool igs = vt_is(e, "in_game_state", f.in_game, o::kVtInGameState);
+        if (!vt) {
+            why += "TheGame's vtable; ";
+        }
+        if (!igs) {
+            why += "slot 4 is not the InGameState vtable; ";
+        }
+        return vt && igs;
+    });
+}
+
+void in_game_state(Tally& t, Found& f) {
+    check(t, "in_game_state", [&](Event& e, std::string& why) {
+        if (!need(f.in_game, "the InGameState", why)) {
+            return false;
+        }
+        f.world = read_ptr(f.in_game + o::kInGameWorld);
+        const bool world = vt_is(e, "world", f.world, o::kVtClientGameWorld);
+        e.hex("world_loading", read_ptr(f.in_game + o::kInGameWorldLoading));
+        f.ui_root = read_ptr(f.in_game + o::kInGameUiRoot);
+        e.hex("ui_root_vt", vt_rva(f.ui_root));
+        e.add("ui_root_valid",
+              read<std::uint8_t>(f.in_game + o::kInGameUiRootValid).value_or(0) != 0);
+        f.camera_controller = read_ptr(f.in_game + o::kInGameCameraController);
+        const bool cam_world = read_ptr(f.camera_controller + o::kControllerWorld) == f.world;
+        e.add("camera_controller_world_is_world", cam_world);
+        e.add("paused", read<std::uint8_t>(f.world + o::kWorldPaused).value_or(0));
+        if (!world) {
+            why += "+0x290 is not a ClientGameWorld; ";
+        }
+        if (!cam_world) {
+            why += "the camera controller's world is another; ";
+        }
+        return world && cam_world;
+    });
+}
+
+void sessions(Tally& t, Found& f, uintptr_t holder) {
+    check(t, "sessions", [&](Event& e, std::string& why) {
+        if (!need(holder, "g_session_holder", why)) {
+            return false;
+        }
+        f.game_session = read_ptr(holder + o::kSessionHolderGameSession);
+        const bool gs = vt_is(e, "game_session", f.game_session, o::kVtGameSession);
+        const auto instances = ptr_vector(f.game_session + o::kGameSessionInstanceSessions, 16);
+        e.add("instance_sessions", std::uint64_t{instances.size()});
+        f.instance_session = instances.empty() ? 0 : instances[0];
+        // The open question (README): the world the session ticks against
+        // the one the in-game state holds.
+        const uintptr_t tick_world = read_ptr(f.game_session + o::kGameSessionWorld);
+        e.hex("tick_world_vt", vt_rva(tick_world));
+        e.add("tick_world_is_in_game_world", tick_world != 0 && tick_world == f.world);
+        e.add("tick_world_paused", read<std::uint8_t>(tick_world + o::kWorldPaused).value_or(0));
+        const uintptr_t actor = read_ptr(f.instance_session + o::kInstanceSessionActor);
+        const uintptr_t player_comp = read_ptr(f.instance_session + o::kInstanceSessionPlayer);
+        f.player = read_ptr(actor + o::kComponentOwner);
+        e.hex("actor_vt", vt_rva(actor));
+        e.hex("player_component_vt", vt_rva(player_comp));
+        const bool same_owner =
+            f.player != 0 && read_ptr(player_comp + o::kComponentOwner) == f.player;
+        e.add("player_component_owner_is_actor_owner", same_owner);
+        if (!gs) {
+            why += "the game session's vtable; ";
+        }
+        if (f.player == 0) {
+            why += "no local actor; ";
+        }
+        return gs && f.player != 0 && same_owner;
+    });
+}
+
+void local_player(Tally& t, Found& f) {
+    check(t, "local_player", [&](Event& e, std::string& why) {
+        if (!need(f.world, "the world", why) || !need(f.player, "the session's player", why)) {
+            return false;
+        }
+        const auto players = ptr_vector(f.world + o::kWorldLocalPlayers, 16);
+        e.add("world_local_players", std::uint64_t{players.size()});
+        const bool listed = std::find(players.begin(), players.end(), f.player) != players.end();
+        e.add("session_player_in_world_list", listed);
+        e.add("world_0x670_is_player", read_ptr(f.world + o::kWorldLocalPlayer) == f.player);
+        const bool vt = vt_is(e, "entity", f.player, o::kVtGameObject);
+        e.add("id", read<std::uint32_t>(f.player + o::kObjectId).value_or(0));
+        e.add("flags", read<std::uint8_t>(f.player + o::kObjectFlags).value_or(0));
+        e.add("path", object_path(f.player));
+        const bool in_world = read_ptr(f.player + o::kObjectWorld) == f.world;
+        e.add("entity_world_is_world", in_world);
+        if (!vt) {
+            why += "not a GameObject vtable; ";
+        }
+        if (!listed) {
+            why += "not in world+0x5D0; ";
+        }
+        if (!in_world) {
+            why += "its world is another; ";
+        }
+        return vt && listed && in_world;
+    });
+}
+
+void components(Tally& t, Found& f) {
+    check(t, "components", [&](Event& e, std::string& why) {
+        if (!need(f.player, "the player", why)) {
+            return false;
+        }
+        const uintptr_t type = read_ptr(read_ptr(f.player + o::kObjectType) + o::kResourceData);
+        const uintptr_t begin = read_ptr(type + o::kTypeComponentIndex);
+        const uintptr_t end = read_ptr(type + o::kTypeComponentIndex + 8);
+        const auto comps = ptr_vector(f.player + o::kObjectComponents, 256);
+        if (begin == 0 || end < begin || (end - begin) / o::kComponentIndexEntry > 256) {
+            why = "the type's component index is unreadable";
+            return false;
+        }
+        std::string list = "[";
+        int bad_owner = 0;
+        for (uintptr_t p = begin; p < end; p += o::kComponentIndexEntry) {
+            const auto name = read_cstr(read_ptr(p), 64);
+            const auto index = read<std::int32_t>(p + 8);
+            if (!name || !index || *index < 0 || static_cast<std::size_t>(*index) >= comps.size()) {
+                why = "an index entry is unreadable or out of range";
+                return false;
+            }
+            const uintptr_t c = comps[static_cast<std::size_t>(*index)];
+            f.components[*name] = c;
+            bad_owner += read_ptr(c + o::kComponentOwner) == f.player ? 0 : 1;
+            list += (list.size() > 1 ? "," : "") + json_quoted(*name);
+        }
+        e.raw("names", list + "]");
+        e.add("count", std::uint64_t{f.components.size()});
+        e.add("components_vector", std::uint64_t{comps.size()});
+        e.add("owner_mismatches", bad_owner);
+        if (bad_owner != 0) {
+            why = "components whose owner is not the player";
+        }
+        return bad_owner == 0 && !f.components.empty();
+    });
+}
+
+uintptr_t component(const Found& f, const char* name, std::string& why) {
+    const auto it = f.components.find(name);
+    if (it == f.components.end() || it->second == 0) {
+        why = std::string("no ") + name + " component";
+        return 0;
+    }
+    return it->second;
+}
+
+void life(Tally& t, const Found& f) {
+    check(t, "life", [&](Event& e, std::string& why) {
+        const uintptr_t c = component(f, "Life", why);
+        if (c == 0) {
+            return false;
+        }
+        const bool vt = vt_is(e, "life", c, o::kVtLife);
+        const std::pair<const char*, std::uint32_t> pools[] = {
+            {"life", o::kLifeLife},
+            {"mana", o::kLifeMana},
+            {"es", o::kLifeEs},
+            {"unknown_298", o::kLifeUnknownA},
+            {"unknown_2e0", o::kLifeUnknownB},
+            {"ward", o::kLifeWard},
+            {"divinity", o::kLifeDivinity},
+        };
+        bool sane = true;
+        for (const auto& [name, at] : pools) {
+            const auto max = read<std::int32_t>(c + at + o::kPoolMax);
+            const auto cur = read<std::int32_t>(c + at + o::kPoolCurrent);
+            e.raw(name, std::format("{{\"cur\":{},\"max\":{},\"res_flat\":{},\"res_"
+                                    "pct\":{},\"vt\":\"0x{:x}\"}}",
+                                    cur.value_or(-1), max.value_or(-1),
+                                    read<std::int32_t>(c + at + o::kPoolReservedFlat).value_or(-1),
+                                    read<std::int32_t>(c + at + o::kPoolReservedPct).value_or(-1),
+                                    vt_rva(c + at)));
+            if (std::string_view(name) == "life") {
+                sane = max && cur && *max > 0 && *cur >= 0 && *cur <= *max;
+            }
+        }
+        const uintptr_t sb = read_ptr(c + o::kLifeSpirit);
+        const uintptr_t se = read_ptr(c + o::kLifeSpirit + 8);
+        e.add("spirit_entries",
+              se >= sb && sb != 0 ? std::uint64_t{(se - sb) / 40} : std::uint64_t{0});
+        if (!vt) {
+            why += "Life's vtable; ";
+        }
+        if (!sane) {
+            why += "life is not 0 <= cur <= max; ";
+        }
+        return vt && sane;
+    });
+}
+
+void positioned(Tally& t, Found& f) {
+    check(t, "positioned", [&](Event& e, std::string& why) {
+        if (!need(f.player, "the player", why)) {
+            return false;
+        }
+        const uintptr_t c = read_ptr(f.player + o::kObjectPositioned);
+        const bool cached = c != 0 && c == f.components["Positioned"];
+        e.add("cached_is_component", cached);
+        const auto gx = read<std::int32_t>(c + o::kPositionedGrid);
+        const auto gy = read<std::int32_t>(c + o::kPositionedGrid + 4);
+        const auto wx = read<float>(c + o::kPositionedWorld);
+        const auto wy = read<float>(c + o::kPositionedWorld + 4);
+        if (!gx || !gy || !wx || !wy) {
+            why = "unreadable";
+            return false;
+        }
+        f.grid_x = *gx;
+        f.grid_y = *gy;
+        f.world_x = *wx;
+        f.world_y = *wy;
+        f.has_position = true;
+        e.add("grid_x", *gx).add("grid_y", *gy).add("world_x", *wx).add("world_y", *wy);
+        e.add("terrain_height", read<std::int32_t>(c + o::kPositionedTerrainHeight).value_or(0));
+        e.add("team", std::uint32_t{read<std::uint16_t>(c + o::kPositionedTeam).value_or(0)});
+        // world / (250/23) - grid, in cells: up to about 1.5 live (world.md,
+        // open question: is world the interpolated position?).
+        const float dx = *wx / o::kWorldPerGrid - *gx;
+        const float dy = *wy / o::kWorldPerGrid - *gy;
+        e.raw("world_minus_grid_cells", std::format("[{},{}]", num(dx, 2), num(dy, 2)));
+        const bool agrees = std::fabs(dx) <= 2.0f && std::fabs(dy) <= 2.0f;
+        if (const uintptr_t r = f.components.count("Render") ? f.components.at("Render") : 0) {
+            e.raw("render_z", num(read<float>(r + o::kRenderZ).value_or(NAN)));
+        }
+        if (!cached) {
+            why += "entity+0x98 is not its Positioned; ";
+        }
+        if (!agrees) {
+            why += "world / (250/23) is more than 2 cells from grid; ";
+        }
+        return cached && agrees;
+    });
+}
+
+void player_and_actor(Tally& t, const Found& f) {
+    check(t, "player", [&](Event& e, std::string& why) {
+        const uintptr_t c = component(f, "Player", why);
+        if (c == 0) {
+            return false;
+        }
+        const bool vt = vt_is(e, "player", c, o::kVtPlayer);
+        const auto name = read_wstring(c + o::kPlayerName, 64);
+        const auto level = read<std::uint8_t>(c + o::kPlayerLevel);
+        e.add("name", name.value_or("?"));
+        e.add("level", std::uint32_t{level.value_or(0)});
+        e.add("experience", read<std::uint32_t>(c + o::kPlayerExperience).value_or(0));
+        const bool sane = name && !name->empty() && level && *level >= 1 && *level <= 100;
+        if (!vt) {
+            why += "Player's vtable; ";
+        }
+        if (!sane) {
+            why += "no name, or level not 1..100; ";
+        }
+        return vt && sane;
+    });
+    check(t, "actor", [&](Event& e, std::string& why) {
+        const uintptr_t c = component(f, "Actor", why);
+        if (c == 0) {
+            return false;
+        }
+        const uintptr_t current = read_ptr(c + o::kActorCurrentAction);
+        e.add("idle", current == 0);
+        if (current != 0) {
+            e.hex("action_vt", vt_rva(current));
+            e.hex("action_skill_id", read<std::uint16_t>(current + o::kActionSkillId).value_or(0));
+        }
+        e.add("pathing", read_ptr(c + o::kActorPathingAction) != 0);
+        e.add("queued", read_ptr(c + o::kActorQueuedAction) != 0);
+        e.hex("state_flags", read<std::uint32_t>(c + o::kActorStateFlags).value_or(0));
+        return true;
+    });
+}
+
+void buffs(Tally& t, const Found& f) {
+    check(t, "buffs", [&](Event& e, std::string& why) {
+        const uintptr_t c = component(f, "Buffs", why);
+        if (c == 0) {
+            return false;
+        }
+        const auto list = ptr_vector(c + o::kBuffsList, 512);
+        e.add("count", std::uint64_t{list.size()});
+        std::string out = "[";
+        int unnamed = 0;
+        for (std::size_t i = 0; i < list.size() && i < 12; ++i) {
+            const uintptr_t b = list[i];
+            const auto id = read_wcstr(read_ptr(read_ptr(b + o::kBuffDefinition)), 96);
+            unnamed += id ? 0 : 1;
+            out += (i ? "," : "") + std::format(
+                                        "{{\"id\":{},\"remaining\":{},\"duration\":{},"
+                                        "\"charges\":{}}}",
+                                        json_quoted(id.value_or("?")),
+                                        num(read<float>(b + o::kBuffRemaining).value_or(NAN), 2),
+                                        num(read<float>(b + o::kBuffDuration).value_or(NAN), 2),
+                                        read<std::int16_t>(b + o::kBuffCharges).value_or(-1));
+        }
+        e.raw("first", out + "]");
+        if (unnamed != 0) {
+            why = "buffs whose definition row has no Id string";
+        }
+        return unnamed == 0;
+    });
+}
+
+void stats(Tally& t, const Found& f) {
+    check(t, "stats", [&](Event& e, std::string& why) {
+        const uintptr_t c = component(f, "Stats", why);
+        if (c == 0) {
+            return false;
+        }
+        const bool comp_vt = vt_is(e, "stats", c, o::kVtStatsComponent);
+        // The container and its parents: each level's own stats.
+        std::string levels = "[";
+        std::uint64_t total = 0;
+        bool known = true;
+        uintptr_t container = read_ptr(c + o::kStatsContainer);
+        for (int depth = 0; container != 0 && depth < 6; ++depth) {
+            const std::uint32_t vt = vt_rva(container);
+            std::uint32_t at = 0, size = 0, value = 0, parent = 0;
+            if (vt == o::kVtStatOverlay) {
+                at = o::kStatOverlayPairs, size = 8, value = 4, parent = o::kStatOverlayParent;
+            } else if (vt == o::kVtStatContainer) {
+                at = o::kStatEntries, size = o::kStatEntrySize, value = o::kStatEntryValue;
+                parent = o::kStatParent;
+            } else {
+                known = false;
+                levels += std::format("{}{{\"vt\":\"0x{:x}\"}}", depth ? "," : "", vt);
+                break;
+            }
+            const uintptr_t b = read_ptr(container + at);
+            const uintptr_t en = read_ptr(container + at + 8);
+            const std::uint64_t n = b != 0 && en >= b ? (en - b) / size : 0;
+            total += n;
+            std::string first = "[";
+            for (std::uint64_t i = 0; i < n && i < 8; ++i) {
+                const uintptr_t p = b + i * size;
+                first += (i ? "," : "") + std::format("[{},{}]", read<std::int32_t>(p).value_or(-1),
+                                                      read<std::int32_t>(p + value).value_or(-1));
+            }
+            levels += std::format("{}{{\"vt\":\"0x{:x}\",\"stats\":{},\"first_id_value\":{}]}}",
+                                  depth ? "," : "", vt, n, first);
+            container = read_ptr(container + parent);
+        }
+        e.raw("containers", levels + "]");
+        if (!comp_vt) {
+            why += "the Stats component's vtable; ";
+        }
+        if (!known) {
+            why += "a container of a class not known; ";
+        }
+        if (total == 0) {
+            why += "no stats at any level; ";
+        }
+        return comp_vt && known && total != 0;
+    });
+}
+
+void camera(Tally& t, const Found& f) {
+    check(t, "camera", [&](Event& e, std::string& why) {
+        if (!need(f.camera_controller, "the camera controller", why) || !f.has_position) {
+            why = why.empty() ? "needs the player's position" : why;
+            return false;
+        }
+        const uintptr_t cam = f.camera_controller + o::kControllerCamera;
+        float m[16];
+        const auto w = read<std::int32_t>(cam + o::kCameraWidth);
+        const auto h = read<std::int32_t>(cam + o::kCameraHeight);
+        if (!w || !h || *w <= 0 || *h <= 0 ||
+            !read_bytes(cam + o::kCameraWorldToClip, m, sizeof(m))) {
+            why = "unreadable";
+            return false;
+        }
+        e.add("width", *w).add("height", *h);
+        // The player's z: from its terrain height, and Render's.
+        const auto th = read<std::int32_t>(read_ptr(f.player + o::kObjectPositioned) +
+                                           o::kPositionedTerrainHeight);
+        const float z_terrain = th ? *th * o::kWorldZPerHeight : NAN;
+        float z_render = NAN;
+        if (f.components.count("Render")) {
+            z_render = read<float>(f.components.at("Render") + o::kRenderZ).value_or(NAN);
+        }
+        bool near_center = false;
+        const auto project = [&](const char* key, float z) {
+            if (!std::isfinite(z)) {
+                return;
+            }
+            const float v[4] = {f.world_x, f.world_y, z, 1.0f};
+            float c[4] = {};
+            for (int j = 0; j < 4; ++j) {
+                for (int i = 0; i < 4; ++i) {
+                    c[j] += v[i] * m[i * 4 + j];
+                }
+            }
+            const float sx = (c[0] / c[3] + 1.0f) * static_cast<float>(*w) / 2.0f;
+            const float sy = (1.0f - c[1] / c[3]) * static_cast<float>(*h) / 2.0f;
+            e.raw(key, std::format("{{\"z\":{},\"x\":{},\"y\":{}}}", num(z), num(sx), num(sy)));
+            if (!std::isfinite(sx) || !std::isfinite(sy)) {
+                return;
+            }
+            // The camera follows the player: within a fifth of the screen of
+            // its centre.
+            near_center |=
+                std::fabs(sx - *w / 2.0f) < *w / 5.0f && std::fabs(sy - *h / 2.0f) < *h / 5.0f;
+        };
+        project("player_z_terrain", z_terrain);
+        project("player_z_render", z_render);
+        project("player_z_render_negated", -z_render);
+        project("player_z_0", 0.0f);
+        if (!near_center) {
+            why = "the player does not project near the screen's centre";
+        }
+        return near_center;
+    });
+}
+
+void tile_map(Tally& t, const Found& f) {
+    check(t, "tile_map", [&](Event& e, std::string& why) {
+        if (!need(f.world, "the world", why) || !f.has_position) {
+            why = why.empty() ? "needs the player's position" : why;
+            return false;
+        }
+        const uintptr_t tm = f.world + o::kWorldTileMap;
+        const auto cols = read<std::int32_t>(tm + o::kTileMapCols);
+        const auto rows = read<std::int32_t>(tm + o::kTileMapRows);
+        const auto bpr = read<std::int32_t>(tm + o::kTileMapBytesPerRow);
+        if (!cols || !rows || !bpr || *cols <= 0 || *rows <= 0 || *bpr <= 0) {
+            why = "no size";
+            return false;
+        }
+        e.add("cols", *cols).add("rows", *rows).add("bytes_per_row", *bpr);
+        const bool bpr_ok = *bpr == (*cols * o::kCellsPerTile + 1) / 2;
+        e.add("bytes_per_row_is_cells_over_2", bpr_ok);
+        std::string layers = "[";
+        int walkable_here = -1;
+        for (std::uint32_t l = 0; l < o::kTileMapLayerCount; ++l) {
+            const uintptr_t b = read_ptr(tm + o::kTileMapLayers + l * o::kTileMapLayerStride);
+            const uintptr_t en = read_ptr(tm + o::kTileMapLayers + l * o::kTileMapLayerStride + 8);
+            const std::uint64_t size = b != 0 && en >= b ? en - b : 0;
+            // The player's cell: low nibble for even x.
+            int v = -1;
+            if (size != 0 && f.grid_x >= 0 && f.grid_y >= 0) {
+                const auto byte =
+                    read<std::uint8_t>(b + static_cast<uintptr_t>(f.grid_y) * *bpr + f.grid_x / 2);
+                if (byte) {
+                    v = f.grid_x % 2 == 0 ? (*byte & 0xF) : (*byte >> 4);
+                }
+            }
+            if (l == 0) {
+                walkable_here = v;
+            }
+            layers +=
+                (l ? "," : "") + std::format("{{\"bytes\":{},\"rows\":{},\"at_player\":{}}}", size,
+                                             size / static_cast<std::uint64_t>(*bpr), v);
+        }
+        e.raw("layers", layers + "]");
+        if (!bpr_ok) {
+            why += "bytes per row is not cells/2; ";
+        }
+        if (walkable_here <= 0) {
+            why += "the player's cell is not walkable in layer 0; ";
+        }
+        return bpr_ok && walkable_here > 0;
+    });
+}
+
+void entities(Tally& t, const Found& f) {
+    check(t, "entities", [&](Event& e, std::string& why) {
+        if (!need(f.world, "the world", why) || !f.has_position) {
+            why = why.empty() ? "needs the player's position" : why;
+            return false;
+        }
+        const uintptr_t mgr = f.world + o::kWorldEntityManager;
+        bool ok = true;
+        bool player_seen = false;
+        for (const auto& [key, at] :
+             {std::pair{"map_a", o::kEntityMapA}, std::pair{"map_b", o::kEntityMapB}}) {
+            std::vector<std::pair<std::uint32_t, uintptr_t>> nodes;
+            if (!map_values(mgr + at, 100000, &nodes)) {
+                e.add(key, "unreadable");
+                ok = false;
+                continue;
+            }
+            int not_objects = 0, id_mismatch = 0, near = 0, far = 0, unplaced = 0;
+            std::vector<std::pair<double, uintptr_t>> dist;
+            for (const auto& [id, go] : nodes) {
+                player_seen |= go == f.player;
+                if (vt_rva(go) != o::kVtGameObject) {
+                    ++not_objects;
+                    continue;
+                }
+                id_mismatch += read<std::uint32_t>(go + o::kObjectId).value_or(~0u) == id ? 0 : 1;
+                const uintptr_t pos = read_ptr(go + o::kObjectPositioned);
+                const auto gx = read<std::int32_t>(pos + o::kPositionedGrid);
+                const auto gy = read<std::int32_t>(pos + o::kPositionedGrid + 4);
+                if (pos == 0 || !gx || !gy) {
+                    ++unplaced;
+                    continue;
+                }
+                const double d = std::hypot(*gx - f.grid_x, *gy - f.grid_y);
+                dist.emplace_back(d, go);
+                (d <= 150.0 ? near : far) += 1;
+            }
+            std::sort(dist.begin(), dist.end());
+            std::string sample = "[";
+            for (std::size_t i = 0; i < dist.size() && i < 6; ++i) {
+                sample +=
+                    (i ? "," : "") + std::format("{{\"d\":{},\"path\":{}}}", num(dist[i].first, 0),
+                                                 json_quoted(object_path(dist[i].second)));
+            }
+            e.raw(key, std::format("{{\"size\":{},\"not_objects\":{},\"id_"
+                                   "mismatch\":{},\"unplaced\":{},"
+                                   "\"within_150\":{},\"beyond_150\":{},\"max_d\":{}"
+                                   ",\"nearest\":{}}}",
+                                   nodes.size(), not_objects, id_mismatch, unplaced, near, far,
+                                   num(dist.empty() ? 0.0 : dist.back().first, 0), sample + "]"));
+            ok &= not_objects == 0 && id_mismatch == 0;
+        }
+        e.add("player_in_a_map", player_seen);
+        if (!ok) {
+            why +=
+                "a map is unreadable, or holds what is not a GameObject of its "
+                "key; ";
+        }
+        return ok;
+    });
+}
+
+void ui(Tally& t, const Found& f) {
+    check(t, "ui", [&](Event& e, std::string& why) {
+        if (!need(f.ui_root, "the UI root", why)) {
+            return false;
+        }
+        const auto flags = read<std::uint32_t>(f.ui_root + o::kUiFlags);
+        e.hex("root_flags", flags.value_or(0));
+        const auto children = ptr_vector(f.ui_root + o::kUiChildren, 1024);
+        e.add("children", std::uint64_t{children.size()});
+        std::string out = "[";
+        int wrong_parent = 0;
+        for (std::size_t i = 0; i < children.size() && i < 64; ++i) {
+            const uintptr_t c = children[i];
+            wrong_parent += read_ptr(c + o::kUiParent) == f.ui_root ? 0 : 1;
+            const auto cf = read<std::uint32_t>(c + o::kUiFlags).value_or(0);
+            out +=
+                (i ? "," : "") + std::format(
+                                     "{{\"i\":{},\"vt\":\"0x{:x}\",\"visible\":{},\"name\":{}"
+                                     ",\"children\":{}}}",
+                                     i, vt_rva(c), (cf & o::kUiFlagVisible) != 0,
+                                     json_quoted(read_wstring(c + o::kUiName, 128).value_or("?")),
+                                     ptr_vector(c + o::kUiChildren, 4096).size());
+        }
+        e.raw("top", out + "]");
+        e.add("parent_mismatches", wrong_parent);
+        if (wrong_parent != 0) {
+            why = "children whose parent is not the root";
+        }
+        return wrong_parent == 0 && !children.empty();
+    });
+}
+
+void inventories(Tally& t, const Found& f) {
+    check(t, "inventories", [&](Event& e, std::string& why) {
+        if (!need(f.instance_session, "the instance session", why)) {
+            return false;
+        }
+        const uintptr_t set = f.instance_session + o::kInstanceSessionInventories;
+        const uintptr_t b = read_ptr(set + o::kInventorySetEntries);
+        const uintptr_t en = read_ptr(set + o::kInventorySetEntries + 8);
+        if (b == 0 || en < b || (en - b) % o::kInventorySetEntrySize != 0 ||
+            (en - b) / o::kInventorySetEntrySize > 512) {
+            why = "the entries are not a vector of 24-byte entries";
+            return false;
+        }
+        const std::uint64_t n = (en - b) / o::kInventorySetEntrySize;
+        e.add("count", n);
+        std::string out = "[";
+        bool sorted = true;
+        std::uint32_t last = 0;
+        for (std::uint64_t i = 0; i < n && i < 64; ++i) {
+            const uintptr_t p = b + i * o::kInventorySetEntrySize;
+            const std::uint32_t id = read<std::uint32_t>(p).value_or(0);
+            sorted &= i == 0 || id > last;
+            last = id;
+            const uintptr_t inv = read_ptr(p + 8);
+            out +=
+                (i ? "," : "") + std::format(
+                                     "{{\"id\":{},\"type\":{},\"cols\":{},\"rows\":{},"
+                                     "\"items\":{}}}",
+                                     id, read<std::int32_t>(inv + o::kInventoryType).value_or(-1),
+                                     read<std::int32_t>(inv + o::kInventoryCols).value_or(-1),
+                                     read<std::int32_t>(inv + o::kInventoryRows).value_or(-1),
+                                     read<std::uint64_t>(inv + o::kInventoryItemCount).value_or(0));
+        }
+        e.raw("inventories", out + "]");
+        if (!sorted) {
+            why = "the ids are not sorted";
+        }
+        return sorted && n != 0;
+    });
+}
+
+}  // namespace
+
+int capture() {
+    const auto from = std::chrono::steady_clock::now();
+    const Image& img = image();
+    {
+        auto e = events().event("capture");
+        e.add("what", "begin").hex("image_timestamp", img.timestamp).hex("offsets_of", o::kBuild);
+        events().write(std::move(e));
+    }
+    if (img.timestamp != o::kBuild) {
+        auto e = events().event("capture");
+        e.add("what", "end")
+            .add("ok", false)
+            .add("why", "the game is not the build the offsets are of");
+        events().write(std::move(e));
+        return -1;
+    }
+    Tally t;
+    Found f;
+    uintptr_t holder = 0;
+    globals(t, &f.the_game, &holder);
+    the_game(t, f);
+    in_game_state(t, f);
+    sessions(t, f, holder);
+    local_player(t, f);
+    components(t, f);
+    life(t, f);
+    positioned(t, f);
+    player_and_actor(t, f);
+    buffs(t, f);
+    stats(t, f);
+    camera(t, f);
+    tile_map(t, f);
+    entities(t, f);
+    ui(t, f);
+    inventories(t, f);
+    auto e = events().event("capture");
+    e.add("what", "end").add("ok", t.failed == 0).add("checks", t.checks).add("failed", t.failed);
+    e.add(
+        "ms",
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+    events().write(std::move(e));
+    return t.failed;
+}
+
+}  // namespace poe2::game

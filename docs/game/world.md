@@ -16,7 +16,7 @@ g_TheGame (qword 0x4c12098, created by 0x133fe0, 0x148 bytes; state slots at +0x
   ClientGameWorld (vtable 0x3920708, 0x1548 bytes)
        +0x940  ClientTileMap (embedded)          == vcall slot 58 (+0x1D0) get_tile_map
        +0xA8   WorldAreas row (u32 at row+0x1B4 is compared against 35/41 by the tile map / pathfinder)
-       +0x670  local player entity (guess: GEAL camera code uses it, falling back to **(+0x5D0))
+       +0x670  not the local player entity (**confirmed live [0x6b1c55aa]**; GEAL camera code reads it, falling back to **(+0x5D0))
 Entity (Game::GameObject)
        +0x78   ClientGameWorld*  (Positioned code calls (*(e+0x78))->vtable[58] to get the tile map)
        +0x98   Positioned*       (cached; pathfinding/camera/render code read e+0x98 then +0x44C/+0x4B4)
@@ -36,7 +36,7 @@ Entity (Game::GameObject)
 
 | Space | Type | Conversion | How known |
 |---|---|---|---|
-| grid ("location") | int x, y | world = grid * 250/23 (10.869565, float at 0x3bcac84); grid = world * 0.092 (0x3bca214) | confirmed: get_height_at_world 0x217ffc0 |
+| grid ("location") | int x, y | world = grid * 250/23 (10.869565, float at 0x3bcac84); grid = world * 0.092 (0x3bca214) | confirmed: get_height_at_world 0x217ffc0. **confirmed live [0x6b1c55aa]**: a player at rest has world = (grid + 0.5) * 250/23 (the cell's centre); moving, world was up to 1.5 cells off grid (interpolated? open) |
 | tile | int | tile = grid / 23 (23 cells per tile, both axes) | confirmed: Positioned::Dump "Tile Index", get_tile_height 0x217fee0 |
 | world | float x, y | horizontal; z is height | confirmed |
 | height | int units at a grid cell | world z = -units * 7.8125 (z grows downward: `Positioned::get_world_z` negates) | confirmed: 0x217ffc0, 0x20f4eb0 |
