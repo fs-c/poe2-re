@@ -1,6 +1,7 @@
 #include "game/capture.hpp"
 
 #include "base/event_log.hpp"
+#include "game/access.hpp"
 #include "game/image.hpp"
 #include "game/memory.hpp"
 #include "game/offsets.hpp"
@@ -67,11 +68,6 @@ bool need(uintptr_t v, const char* what, std::string& why) {
     return v != 0;
 }
 
-// The RVA of the vtable of `object` (0 when it is not in the image).
-std::uint32_t vt_rva(uintptr_t object) {
-    return rva(read_ptr(object));
-}
-
 // Adds `<key>_vt` and says whether it is `expected`.
 bool vt_is(Event& e, const char* key, uintptr_t object, std::uint32_t expected) {
     const std::uint32_t r = vt_rva(object);
@@ -90,79 +86,24 @@ std::string json_quoted(std::string_view s) {
     return out;
 }
 
-std::string object_path(uintptr_t object) {
-    return read_wstring(read_ptr(object + o::kObjectType) + o::kResourcePath).value_or("?");
-}
-
-// begin/end of a vector of pointers at `at`; empty when unreadable or absurd.
-std::vector<uintptr_t> ptr_vector(uintptr_t at, std::size_t max = 4096) {
-    const uintptr_t b = read_ptr(at);
-    const uintptr_t en = read_ptr(at + 8);
-    std::vector<uintptr_t> out;
-    if (b == 0 || en < b || (en - b) % 8 != 0 || (en - b) / 8 > max) {
-        return out;
-    }
-    out.resize((en - b) / 8);
-    if (!out.empty() && !read_bytes(b, out.data(), out.size() * 8)) {
-        out.clear();
-    }
-    return out;
-}
-
-// The values of a std::map<u32, T*> at `map` (in order), at most `max`.
-// False when the tree is not readable as one.
-bool map_values(uintptr_t map,
-                std::size_t max,
-                std::vector<std::pair<std::uint32_t, uintptr_t>>* out) {
-    const uintptr_t head = read_ptr(map);
-    const auto size = read<std::uint64_t>(map + o::kMapSize);
-    if (head == 0 || !size || *size > max) {
-        return false;
-    }
-    std::vector<uintptr_t> stack;
-    uintptr_t node = read_ptr(head + o::kNodeParent);  // the root
-    const auto nil = [](uintptr_t n) {
-        return n == 0 || read<std::uint8_t>(n + o::kNodeIsNil).value_or(1) != 0;
-    };
-    while ((!nil(node) || !stack.empty()) && out->size() <= *size) {
-        while (!nil(node)) {
-            stack.push_back(node);
-            node = read_ptr(node + o::kNodeLeft);
-            if (stack.size() > 64) {
-                return false;  // deeper than a red-black tree of that size
-            }
-        }
-        node = stack.back();
-        stack.pop_back();
-        out->emplace_back(read<std::uint32_t>(node + o::kNodeKey).value_or(0),
-                          read_ptr(node + o::kNodeValue));
-        node = read_ptr(node + o::kNodeRight);
-    }
-    return out->size() == *size;
-}
-
 void globals(Tally& t, uintptr_t* the_game, uintptr_t* session_holder) {
-    const auto global = [&](Event& e, const char* key, std::string_view aob, uintptr_t* out,
-                            std::string& why) {
-        std::string w;
-        const auto site = find_unique(aob, &w);
-        if (!site) {
-            why += std::string(key) + ": " + w + "; ";
+    check(t, "globals", [&](Event& e, std::string& why) {
+        const Globals* g = game::globals(&why);
+        if (g == nullptr) {
             return false;
         }
-        const auto slot = rip_target(*site, o::kGlobalDisp, o::kGlobalInsnLen);
-        e.hex(std::string(key) + "_site", rva(*site));
-        e.hex(std::string(key), slot ? rva(*slot) : 0);
-        *out = slot ? read_ptr(*slot) : 0;
-        if (*out == 0) {
-            why += std::string(key) + " is null; ";
+        e.hex("g_the_game_site", rva(g->the_game_site)).hex("g_the_game", rva(g->the_game));
+        e.hex("g_session_holder_site", rva(g->session_holder_site));
+        e.hex("g_session_holder", rva(g->session_holder));
+        *the_game = read_ptr(g->the_game);
+        *session_holder = read_ptr(g->session_holder);
+        if (*the_game == 0) {
+            why += "g_the_game is null; ";
         }
-        return *out != 0;
-    };
-    check(t, "globals", [&](Event& e, std::string& why) {
-        const bool a = global(e, "g_the_game", o::kTheGameAob, the_game, why);
-        const bool b = global(e, "g_session_holder", o::kSessionHolderAob, session_holder, why);
-        return a && b;
+        if (*session_holder == 0) {
+            why += "g_session_holder is null; ";
+        }
+        return *the_game != 0 && *session_holder != 0;
     });
 }
 
@@ -294,31 +235,20 @@ void components(Tally& t, Found& f) {
         if (!need(f.player, "the player", why)) {
             return false;
         }
-        const uintptr_t type = read_ptr(read_ptr(f.player + o::kObjectType) + o::kResourceData);
-        const uintptr_t begin = read_ptr(type + o::kTypeComponentIndex);
-        const uintptr_t end = read_ptr(type + o::kTypeComponentIndex + 8);
-        const auto comps = ptr_vector(f.player + o::kObjectComponents, 256);
-        if (begin == 0 || end < begin || (end - begin) / o::kComponentIndexEntry > 256) {
-            why = "the type's component index is unreadable";
+        const auto comps = game::components(f.player);
+        if (!comps) {
+            why = "the type's component index is unreadable, or out of range";
             return false;
         }
         std::string list = "[";
         int bad_owner = 0;
-        for (uintptr_t p = begin; p < end; p += o::kComponentIndexEntry) {
-            const auto name = read_cstr(read_ptr(p), 64);
-            const auto index = read<std::int32_t>(p + 8);
-            if (!name || !index || *index < 0 || static_cast<std::size_t>(*index) >= comps.size()) {
-                why = "an index entry is unreadable or out of range";
-                return false;
-            }
-            const uintptr_t c = comps[static_cast<std::size_t>(*index)];
-            f.components[*name] = c;
+        for (const auto& [name, c] : *comps) {
+            f.components[name] = c;
             bad_owner += read_ptr(c + o::kComponentOwner) == f.player ? 0 : 1;
-            list += (list.size() > 1 ? "," : "") + json_quoted(*name);
+            list += (list.size() > 1 ? "," : "") + json_quoted(name);
         }
         e.raw("names", list + "]");
         e.add("count", std::uint64_t{f.components.size()});
-        e.add("components_vector", std::uint64_t{comps.size()});
         e.add("owner_mismatches", bad_owner);
         if (bad_owner != 0) {
             why = "components whose owner is not the player";
@@ -715,6 +645,88 @@ void entities(Tally& t, const Found& f) {
     });
 }
 
+// What the map (ui/map) needs: the area's name, and how the active
+// entities (map A) and the others (map B) classify by their components.
+void map_entities(Tally& t, const Found& f) {
+    check(t, "map_entities", [&](Event& e, std::string& why) {
+        if (!need(f.world, "the world", why) || !need(f.player, "the player", why)) {
+            return false;
+        }
+        const uintptr_t area = read_ptr(f.world + o::kWorldArea);
+        const auto area_id = read_wcstr(read_ptr(area), 128);
+        e.add("area_id", area_id.value_or("?"));
+        e.add("area_name", read_wcstr(read_ptr(area + 8), 128).value_or("?"));
+        const auto player_team =
+            read<std::uint16_t>(read_ptr(f.player + o::kObjectPositioned) + o::kPositionedTeam);
+        e.add("player_team", std::uint32_t{player_team.value_or(0)});
+        ComponentIndex index;
+        constexpr const char* kKinds[] = {"Monster",  "MinimapIcon", "AreaTransition",
+                                          "Waypoint", "Chest",       "NPC",
+                                          "WorldItem", "Portal",     "Player"};
+        bool read_both = true;
+        for (const auto& [key, at] :
+             {std::pair{"map_a", o::kEntityMapA}, std::pair{"map_b", o::kEntityMapB}}) {
+            std::vector<std::pair<std::uint32_t, uintptr_t>> nodes;
+            if (!map_values(f.world + o::kWorldEntityManager + at, 100000, &nodes)) {
+                read_both = false;
+                continue;
+            }
+            int kinds[std::size(kKinds)] = {};
+            int monsters_hostile_alive = 0, monsters_other = 0;
+            std::map<int, int> monster_teams;
+            std::string icons = "[";
+            int icon_count = 0;
+            for (const auto& [id, go] : nodes) {
+                for (std::size_t k = 0; k < std::size(kKinds); ++k) {
+                    kinds[k] += index.find(go, kKinds[k]) != 0 ? 1 : 0;
+                }
+                if (index.find(go, "Monster") != 0) {
+                    const auto team = read<std::uint16_t>(read_ptr(go + o::kObjectPositioned) +
+                                                          o::kPositionedTeam)
+                                          .value_or(0);
+                    ++monster_teams[team];
+                    const uintptr_t life = index.find(go, "Life");
+                    const auto cur = read<std::int32_t>(life + o::kLifeLife + o::kPoolCurrent);
+                    const bool hostile = (team & 0x7FFF) != (player_team.value_or(0) & 0x7FFF);
+                    (hostile && cur && *cur > 0 ? monsters_hostile_alive : monsters_other) += 1;
+                }
+                if (const uintptr_t mi = index.find(go, "MinimapIcon"); mi != 0) {
+                    if (++icon_count <= 25) {
+                        icons += std::format(
+                            "{}{{\"icon\":{},\"b38\":{},\"b3c\":{},\"path\":{}}}",
+                            icon_count > 1 ? "," : "",
+                            json_quoted(read_wcstr(read_ptr(read_ptr(mi + o::kMinimapIconRow)), 96)
+                                            .value_or("?")),
+                            read<std::uint8_t>(mi + o::kMinimapIconFlag).value_or(255),
+                            read<std::uint8_t>(mi + 0x3C).value_or(255),
+                            json_quoted(object_path(go)));
+                    }
+                }
+            }
+            std::string counts = "{";
+            for (std::size_t k = 0; k < std::size(kKinds); ++k) {
+                counts += std::format("{}\"{}\":{}", k ? "," : "", kKinds[k], kinds[k]);
+            }
+            std::string teams = "{";
+            for (const auto& [team, n] : monster_teams) {
+                teams += std::format("{}\"0x{:x}\":{}", teams.size() > 1 ? "," : "", team, n);
+            }
+            e.raw(key, std::format("{{\"size\":{},\"with\":{}}},\"monster_teams\":{}}},"
+                                   "\"monsters_hostile_alive\":{},\"monsters_other\":{},"
+                                   "\"icons\":{},\"icons_listed\":{}]}}",
+                                   nodes.size(), counts, teams, monsters_hostile_alive,
+                                   monsters_other, icon_count, icons));
+        }
+        if (!area_id) {
+            why += "the area's Id is unreadable; ";
+        }
+        if (!read_both) {
+            why += "an entity map is unreadable; ";
+        }
+        return area_id && read_both;
+    });
+}
+
 // {"vt", "visible", "name", "children"} of a control.
 std::string control_json(uintptr_t c) {
     const auto flags = read<std::uint32_t>(c + o::kUiFlags).value_or(0);
@@ -744,6 +756,7 @@ void ui(Tally& t, const Found& f) {
         e.add("inventory_open", visible(read_ptr(f.ui_root + o::kUiRootInventory)));
         e.add("stash_open", visible(read_ptr(f.ui_root + o::kUiRootStash)));
         e.add("passive_tree_open", visible(read_ptr(f.ui_root + o::kUiRootPassiveTree)));
+        e.add("character_open", visible(read_ptr(f.ui_root + o::kUiRootCharacter)));
         // The panels the root holds: the visible ones, by offset.
         std::string panels = "[";
         int held = 0;
@@ -857,6 +870,7 @@ int capture() {
     camera(t, f);
     tile_map(t, f);
     entities(t, f);
+    map_entities(t, f);
     ui(t, f);
     inventories(t, f);
     auto e = events().event("capture");

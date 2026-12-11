@@ -70,10 +70,13 @@ add_library(poe2-inproc SHARED
     src/host/dx12.cpp
     src/host/input.cpp
     src/host/crash.cpp
+    src/game/access.cpp
     src/game/capture.cpp
     src/game/image.cpp
     src/game/memory.cpp
     src/game/pattern.cpp
+    src/game/scene.cpp
+    src/ui/map.cpp
     src/ui/panel.cpp
     ${POE2_BUILD_ID}
 )

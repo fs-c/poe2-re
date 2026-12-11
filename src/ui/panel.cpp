@@ -4,6 +4,7 @@
 #include "game/image.hpp"
 #include "host/overlay.hpp"
 #include "host/parts.hpp"
+#include "ui/map.hpp"
 
 #include "imgui.h"
 
@@ -52,7 +53,7 @@ std::string utc(std::uint32_t timestamp) {
     return buf;
 }
 
-void draw_panel() {
+void draw_panel(const game::Scene& scene) {
     ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("poe2-re", &g_panel)) {
@@ -76,16 +77,26 @@ void draw_panel() {
     const auto& frames = poe2::overlay::frame_stats();
     ImGui::Text("%s  %ux%u  %.0f fps  %llu frames", frames.api, frames.width, frames.height,
                 frames.fps, static_cast<unsigned long long>(frames.frames));
+    ImGui::SeparatorText("area");
+    if (scene.ok) {
+        ImGui::Text("%s (%s)", scene.area_name.c_str(), scene.area_id.c_str());
+    } else {
+        ImGui::TextDisabled("%s", scene.why.c_str());
+    }
+    if (ImGui::CollapsingHeader("map")) {
+        map_options(scene);
+    }
     ImGui::SeparatorText("event log");
     ImGui::TextWrapped("%s", poe2::overlay::g_events.path().c_str());
     ImGui::Spacing();
-    ImGui::TextDisabled("F10 shows / hides this panel");
+    ImGui::TextDisabled("F10 this panel · F11 the map · Shift+F11 its layout");
     ImGui::End();
 }
 
 }  // namespace
 
 void install_settings() {
+    map_install_settings();
     static const std::string path = ini_path();
     ImGui::GetIO().IniFilename = path.empty() ? nullptr : path.c_str();
     auto e = poe2::overlay::host_event("settings", !path.empty());
@@ -94,15 +105,23 @@ void install_settings() {
 }
 
 bool visible() {
-    return g_panel;
+    return g_panel || map_shown();
 }
 
-void draw() {
+void draw(const game::Scene& scene) {
     if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) {
         g_panel = !g_panel;
     }
+    if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
+        if (ImGui::GetIO().KeyShift) {
+            map_switch_layout();
+        } else {
+            map_toggle();
+        }
+    }
+    draw_map(scene);
     if (g_panel) {
-        draw_panel();
+        draw_panel(scene);
     }
 }
 

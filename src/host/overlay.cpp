@@ -3,6 +3,7 @@
 #include "parts.hpp"
 
 #include "base/event_log.hpp"
+#include "game/access.hpp"
 #include "game/image.hpp"
 
 #include <chrono>
@@ -126,6 +127,20 @@ bool prepare_overlay() {
         e.add("why", "the game's image headers are unreadable");
         events().write(std::move(e));
         return false;
+    }
+    {
+        // The globals' patterns, scanned here rather than on the first frame.
+        // Not finding them leaves the overlay up: it says so where it reads.
+        std::string why;
+        const auto* g = poe2::game::globals(&why);
+        auto e = host_event("globals", g != nullptr);
+        if (g == nullptr) {
+            e.add("why", why);
+        } else {
+            e.hex("g_the_game", poe2::game::rva(g->the_game));
+            e.hex("g_session_holder", poe2::game::rva(g->session_holder));
+        }
+        events().write(std::move(e));
     }
     present_prepare();
     hooks_clear_planned();

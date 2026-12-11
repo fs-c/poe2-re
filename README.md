@@ -14,7 +14,7 @@ ImGui panel, the event log, and crash reports.
 - `src/game`: reading the game: its image, guarded reads, code patterns, the
   offsets (`include/game/offsets.hpp`), the capture
 - `src/base`: the event log (plain C++, nothing of Windows or the game)
-- `src/ui`: the ImGui panel
+- `src/ui`: the ImGui panel and the area map
 - `tools/deploy.sh`: build here, run in the guest
 - `tools/ida/symbols.py`: our findings between the IDA database and `re/`
 - `tools/ida/mechanical.py`: names derived from the binary on every build (`.dat` tables)
@@ -45,6 +45,17 @@ outlives the SSH session); starting another one replaces it: the old one
 unloads its DLL first. A build is copied in beside the running one as
 `poe2-load-<hash>.exe` and `poe2-inproc-<hash>.dll`, so a switch is one unload
 and one load (about 0.2 s). F10 shows and hides the panel.
+
+F11 shows the area map (`src/ui/map.cpp`, after poe-re's): the walls and ground
+of the walk grid, the player, monsters (filled awake, hollow asleep), exits,
+and everything with a minimap icon, by its icon's name. Shift+F11 switches it
+between a window and an overlay over the whole screen, drawn as the game
+draws the ground about the player. It is click-through unless Ctrl is held:
+then drag pans, the wheel zooms, double-click follows the player again. Its
+options are in the panel (map), saved with ImGui's in
+`%APPDATA%\poe2-re\imgui.ini`. What it shows is read once a frame
+(`src/game/scene.cpp`), which also logs an `area` event on every area change
+and an `action` event whenever the player's action changes.
 
 The loader finds the game as `PathOfExileSteam.exe` (or `PathOfExile.exe`)
 running from a `Path of Exile 2` directory: PoE 1 ships executables of the

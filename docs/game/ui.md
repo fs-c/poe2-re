@@ -17,7 +17,8 @@ InGameState (vtable 0x3662840, the state agent's)
        +0x4A0..         HUD menu buttons; +0x748.. +0xB18 panel pointers
                         (confirmed live [0x6b1c55aa]: +0x748 the inventory panel,
                         +0x750 the stash panel, +0x770 the passive tree,
-                        +0x8C8 NPCBuyWindow; 113 of the 122 slots hold a control)
+                        +0x780 the character panel, +0x8C8 NPCBuyWindow; 113 of
+                        the 122 slots hold a control)
 Escape menu = States::EscapeState on the state stack; its UI is
   UI::Controls::InGame::PauseScreen (ctor 0x30ebc0), loaded from
   Metadata/UI/InGameState/EscapeMenu.ui (HotCoolEscapeMenu.ui when the bool is set)
@@ -198,8 +199,8 @@ InGameState vslot 17 / +0x308.
    (+0x750, opens left; class `maybe_UI::Controls::InGame::StashPanel`, one of
    two root children of that class), the passive tree (+0x770, in neither
    slot; `maybe_UI::Controls::InGame::PassiveSkillTreePanel`) and the vendor's
-   NPCBuyWindow (+0x8C8, in neither slot); the character panel is still to
-   capture.
+   NPCBuyWindow (+0x8C8, in neither slot), and the character panel (+0x780,
+   opens left; `maybe_UI::Controls::InGame::CharacterPanel`).
 3. Screen mapping: compare `abs * scale(mode) (+ viewport left/top)` with a
    known on-screen control (e.g. the flask bar) at two resolutions; read
    `g_ui_viewport_rect`, `g_ui_scale_*`, byte 0x4bbd4e4.

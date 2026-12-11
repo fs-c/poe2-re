@@ -58,6 +58,7 @@ inline constexpr std::uint32_t kInstanceSessionInventories = 0x1B8;  // Inventor
 // ---- ClientGameWorld (entities.md, world.md, control-flow.md)
 // ----------------
 
+inline constexpr std::uint32_t kWorldArea = 0xA8;  // WorldAreas row: Id +0, Name +8 (wchar_t*)
 inline constexpr std::uint32_t kWorldLocalPlayers = 0x5D0;  // vector<GameObject*>
 inline constexpr std::uint32_t kWorldLocalPlayer = 0x670;   // guess
 inline constexpr std::uint32_t kWorldEntityManager = 0x740;
@@ -102,6 +103,10 @@ inline constexpr std::uint32_t kPositionedGrid = 0x44C;           // i32 x, y
 inline constexpr std::uint32_t kPositionedWorld = 0x4B4;          // f32 x, y
 inline constexpr float kWorldPerGrid = 250.0f / 23.0f;
 inline constexpr float kWorldZPerHeight = -7.8125f;
+// MinimapIcon (world.md): its MinimapIcons.dat row (Id at +0), and a byte
+// from its type (guess: hidden; PoE 1 had it at +0x3C).
+inline constexpr std::uint32_t kMinimapIconRow = 0x20;
+inline constexpr std::uint32_t kMinimapIconFlag = 0x38;
 // Render (world.md): the entity's z (guess: read so, no writer found)
 inline constexpr std::uint32_t kRenderZ = 0x1B0;
 
@@ -183,6 +188,7 @@ inline constexpr std::uint32_t kUiRootOpenPanels = 0x710;  // left, right (the i
 inline constexpr std::uint32_t kUiRootInventory = 0x748;  // the inventory panel (confirmed live)
 inline constexpr std::uint32_t kUiRootStash = 0x750;      // the stash panel (confirmed live)
 inline constexpr std::uint32_t kUiRootPassiveTree = 0x770;  // the passive tree (confirmed live)
+inline constexpr std::uint32_t kUiRootCharacter = 0x780;    // the character panel (confirmed live)
 inline constexpr std::uint32_t kUiRootPanelsBegin = 0x748;
 inline constexpr std::uint32_t kUiRootPanelsEnd = 0xB18;  // inclusive
 

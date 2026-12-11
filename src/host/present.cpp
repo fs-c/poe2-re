@@ -1,5 +1,6 @@
 #include "parts.hpp"
 
+#include "ui/map.hpp"
 #include "ui/panel.hpp"
 
 #include "base/event_log.hpp"
@@ -201,7 +202,9 @@ void draw_frame(IDXGISwapChain* swap) {
     ImGui::NewFrame();
 
     count_frame(d1);
-    poe2::ui::draw();
+    // What the overlay shows of the game, read on this thread once a frame.
+    static poe2::game::Reader reader;
+    poe2::ui::draw(reader.update(poe2::ui::map_shown()));
     ImGui::Render();
     // The overlay's frame ran on the game's swapchain (drawn, unless it
     // has nothing to show).
