@@ -220,6 +220,23 @@ def shapes(path):
     print("shapes: %d functions to %s" % (len(doc["shapes"]), path))
 
 
+def extend_baseline(eas):
+    """Records what `eas` are named, commented and typed now as the
+    baseline's: what a script derives on every build (tools/ida/mechanical.py)
+    is not exported as ours."""
+    base_syms = _load_baseline()
+    if base_syms is None:
+        raise RuntimeError("the database has no baseline")
+    cands = _candidates()
+    base = _image_base()
+    for ea in eas:
+        rva = _hex(ea - base)
+        if rva in cands:
+            base_syms[rva] = cands[rva]
+    node = ida_netnode.netnode(BASELINE_NODE, 0, False)
+    node.setblob(zlib.compress(json.dumps(base_syms).encode()), 0, "B")
+
+
 def collect():
     """Ours: what differs from the baseline, with each function's shape."""
     base_syms = _load_baseline()
@@ -229,6 +246,10 @@ def collect():
     for rva, sym in _candidates().items():
         if base_syms.get(rva) == sym:
             continue
+        if "name" not in sym and "comment" not in sym:
+            continue  # a type the decompiler derived, not one we gave
+        if sym.get("name", "").startswith("j_") and "comment" not in sym:
+            continue  # IDA names a thunk after its target: derived from ours
         ea = _image_base() + int(rva, 16)
         if sym["kind"] == "func":
             sym["shape"] = _shape(ida_funcs.get_func(ea))

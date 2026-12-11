@@ -15,6 +15,8 @@ ImGui panel, the event log, and crash reports.
 - `src/ui`: the ImGui panel
 - `tools/deploy.sh`: build here, run in the guest
 - `tools/ida/symbols.py`: our findings between the IDA database and `re/`
+- `tools/ida/mechanical.py`: names derived from the binary on every build (`.dat` tables)
+- `docs/game/`: how the game works, by subsystem
 - `re/`: what we know of the game, in git (`symbols.json`, `types.h`)
 - `samples/<stamp>/`: a build of the game, its IDA database and its shapes;
   `samples/current` is the one the game runs (not in git)

@@ -8,7 +8,7 @@
 #   2. the current build's shapes (samples/current/shapes.json), made from its
 #      database if missing: what the new build is matched against
 #   3. the new database: auto-analysis (~8 min), then the baseline of IDA's
-#      own names
+#      own names, extended by what tools/ida/mechanical.py derives
 #   4. re/types.h and re/symbols.json applied to it: functions by shape,
 #      globals through the functions that use them. What could not be placed
 #      for sure goes to samples/<stamp>/not_placed.txt, with where to look
@@ -26,6 +26,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 IDAT=${IDAT:-/opt/ida-pro/idat}
 SYMBOLS="$ROOT/tools/ida/symbols.py"
+MECHANICAL="$ROOT/tools/ida/mechanical.py"
 NAME=PathOfExileSteam.exe
 
 [ $# -eq 1 ] && [ -f "$1" ] || { sed -n '2,24p' "$0" >&2; exit 2; }
@@ -51,11 +52,11 @@ log_dir="$new_dir/logs"
 sym_stamp=$(python3 -I -c 'import json,sys; print("%08x" % int(json.load(open(sys.argv[1]))["image"]["timestamp"], 16))' "$ROOT/re/symbols.json")
 [ "$sym_stamp" = "$old" ] || { echo "new_build: re/symbols.json is of build $sym_stamp, samples/current of $old" >&2; exit 1; }
 
-# One idat run: COMMAND... on DATABASE_OR_EXE, its log to $log_dir/<step>.log.
+# One idat run: SCRIPT ARG... on DATABASE_OR_EXE, its log to $log_dir/<step>.log.
 idat() {
     local step=$1 target=$2; shift 2
     echo "new_build: $step"
-    if ! "$IDAT" -A -L"$log_dir/$step.log" -S"$SYMBOLS $*" "$target" >/dev/null 2>&1; then
+    if ! "$IDAT" -A -L"$log_dir/$step.log" -S"$*" "$target" >/dev/null 2>&1; then
         echo "new_build: $step failed, see $log_dir/$step.log" >&2
         return 1
     fi
@@ -65,7 +66,7 @@ mkdir -p "$log_dir"
 cp -n "$exe" "$new_dir/$NAME"
 
 if [ ! -f "$old_dir/shapes.json" ]; then
-    idat old-shapes "$old_dir/$NAME.i64" shapes "$old_dir/shapes.json"
+    idat old-shapes "$old_dir/$NAME.i64" "$SYMBOLS" shapes "$old_dir/shapes.json"
 fi
 
 # A new database: -o names it; the script runs once auto-analysis is done.
@@ -73,13 +74,20 @@ echo "new_build: auto-analysis of $stamp (about 8 minutes)"
 "$IDAT" -A -L"$log_dir/baseline.log" -S"$SYMBOLS baseline" -o"$new_dir/$NAME.i64" "$new_dir/$NAME" >/dev/null 2>&1 ||
     { echo "new_build: auto-analysis failed, see $log_dir/baseline.log" >&2; exit 1; }
 
+# Before ours: what is ours replaces what a pass derived, not the other way.
+# It exits 1 when a pass met a name it would not replace: reported, not a
+# failure here.
+idat mechanical "$new_dir/$NAME.i64" "$MECHANICAL" || true
+grep -E '^[a-z_]+: |^  conflict:' "$log_dir/mechanical.log" | tee "$new_dir/mechanical.txt"
+grep -q '^mechanical:' "$log_dir/mechanical.log" || { echo "new_build: mechanical did not finish, see $log_dir/mechanical.log" >&2; exit 1; }
+
 # apply exits 1 when something was not placed: reported, not a failure here.
-idat apply "$new_dir/$NAME.i64" apply "$ROOT/re/symbols.json" "$old_dir/shapes.json" || true
+idat apply "$new_dir/$NAME.i64" "$SYMBOLS" apply "$ROOT/re/symbols.json" "$old_dir/shapes.json" || true
 grep -E '^(types|port|apply):|^  not placed:' "$log_dir/apply.log" | tee "$new_dir/apply.txt"
 grep '^  not placed:' "$log_dir/apply.log" > "$new_dir/not_placed.txt" || true
 grep -q '^apply:' "$log_dir/apply.log" || { echo "new_build: apply did not finish, see $log_dir/apply.log" >&2; exit 1; }
 
-idat new-shapes "$new_dir/$NAME.i64" shapes "$new_dir/shapes.json"
+idat new-shapes "$new_dir/$NAME.i64" "$SYMBOLS" shapes "$new_dir/shapes.json"
 
 ln -sfn "$stamp" "$ROOT/samples/current"
 lost=$(wc -l < "$new_dir/not_placed.txt")

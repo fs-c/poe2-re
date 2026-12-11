@@ -1,6 +1,6 @@
 # Reversing Path of Exile 2
 
-What we learn of the game is kept in three places, each for what it is good
+What we learn of the game is kept in four places, each for what it is good
 at:
 
 | Where | What | In git |
@@ -8,9 +8,10 @@ at:
 | `samples/current/PathOfExileSteam.exe.i64` | the IDA database of the build the game runs: where the work happens (renames, comments, prototypes, struct types applied) | no (large, and the game's) |
 | `re/symbols.json` | every name, comment and prototype we gave, by RVA, exported from the database | yes |
 | `re/types.h` | the game's types we know (structs, enums), as C: the source of truth, imported into the database | yes |
+| `docs/game/` | how the game works, by subsystem: how to reach its objects, what is confirmed, what to check live | yes |
 
 The database is for working; git is what lasts. A finding goes into the
-database first, then `tools/ida/export_symbols.py` writes it out to
+database first, then `tools/ida/symbols.py export` writes it out to
 `re/symbols.json`, which is committed with whatever uses it. So a finding is
 reviewable as a diff, survives a lost or rebuilt database, and can be carried
 to the next patch's database (`tools/ida/new_build.sh`).
@@ -56,8 +57,9 @@ and the build stamp it was established on when that matters, e.g.
 `[0x6b1badc3]`.
 
 **Saving.** Save the database after every batch of changes
-(`save_database`), and export (`tools/ida/export_symbols.py`) before
-committing.
+(`save_database`), and export (`tools/ida/symbols.py export`) before
+committing. A type goes into `re/types.h` first and is applied from there
+(`symbols.py apply_types`), never edited in the database alone.
 
 ## Finding code
 
@@ -71,6 +73,18 @@ committing.
 - From a live object: its first 8 bytes are its vtable; minus `image_base`,
   an RVA.
 
+## Names a script derives
+
+Some names follow from the binary itself: a `.dat` table's path, its
+`PrettyName<Loaders::T>` string and its `<T>_Row` string name the table's
+resource constructor, cache lookup, loader and getters. `tools/ida/mechanical.py`
+holds such passes. It names only what it finds for sure, never renames a name
+of ours (it reports a conflict instead), and records what it named into the
+baseline: those names are not exported to `re/symbols.json`, they are derived
+again on every build (`new_build.sh` runs it after the baseline, before our
+symbols are applied). When a pattern names many things, write a pass rather
+than naming them by hand.
+
 ## Repetitive work with subagents
 
 Broad sweeps (naming every function that references a family of strings,
@@ -79,6 +93,17 @@ each a narrow, disjoint scope (one class, one string family, one address
 range) so that two never rename the same function, and the conventions above.
 Each reports what it named and how sure it is. The main agent reviews before
 anything is exported and committed.
+
+- Agents share one database and one `execute_python` namespace: each prefixes
+  its helper variables (`w_`, `cf_`, ...) or they overwrite each other.
+- Give every agent the same brief (conventions, what is known, the comment
+  format with the build stamp) and the same naming scheme for shared things
+  (`Game::GameObject::get_component_<Name>`, `Game::Components::<Name>::...`,
+  namespaces as the RTTI vocabulary has them: `Sessions::`, `Items::`,
+  `Buffs::`, `Stats::`), so their names agree without a renaming pass.
+- Each writes its findings to its own `docs/game/<subsystem>.md`; struct
+  layouts go to `re/types.h` (merged by the main agent, which checks that the
+  file parses: `symbols.py apply_types` reports errors).
 
 ## After a patch
 
