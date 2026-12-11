@@ -206,6 +206,10 @@ Camera (offsets from controller+0xA0; matrices are row-major, row vectors:
 sx = (x'/w + 1) * width/2      sy = (1 - y'/w) * height/2
 ```
 z is the world z (negative up; `Positioned::get_world_z`, or Render+0x1B0).
+confirmed live [0x6b1c55aa]: Render+0x1B0 goes in as stored. With it the player projected to the same
+screen height (y = 667.6 of 1440) in all five captures, Render's z 0 in four of
+them and 15.6 in one; with -15.6 or 0 that one moved (641.4, 654.6). One
+non-zero sample: the sign is likely but worth another capture on a slope.
 Screen -> world ray: `maybe_camera_screen_to_world_ray` 0x13c4f30. Other camera
 functions: `camera_set_matrices` 0x13c4bc0, `camera_set_viewport` 0x13c71b0
 (stores size, rebuilds projection with atanf, or orthographic when vfunc +0x18 is
