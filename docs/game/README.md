@@ -139,8 +139,10 @@ event per check (globals, the_game, in_game_state, sessions, local_player,
 components, life, positioned, player, actor, buffs, stats, camera, tile_map,
 entities, ui, inventories), each with what it read and `ok`. Run it after a
 patch (once `include/game/offsets.hpp` is of the new build) and whenever a
-doc's claim is in doubt. Still to capture: using a skill in an area (the Actor's action; no skills in
-town), and buffs (none were on).
+doc's claim is in doubt. Still to capture: buffs (none were on). Actions are too short to capture:
+the overlay logs an `action` event whenever the player's action changes
+(`src/game/scene.cpp`: skill id, the action's vtable, the Actor's state
+flags), so playing normally records them.
 
 ## Engine facts so far
 
