@@ -177,6 +177,12 @@ inline constexpr std::uint32_t kUiName = 0x98;      // std::wstring
 inline constexpr std::uint32_t kUiParent = 0xB8;
 inline constexpr std::uint32_t kUiFlags = 0x168;
 inline constexpr std::uint32_t kUiFlagVisible = 0x800;
+// UserInterface_MouseAndKeyboard (the in-game UI root): the two open side
+// panels (left/right, guess), and the panels it holds (ui.md).
+inline constexpr std::uint32_t kUiRootOpenPanels = 0x710;  // left, right (the inventory's)
+inline constexpr std::uint32_t kUiRootInventory = 0x748;  // the inventory panel (confirmed live)
+inline constexpr std::uint32_t kUiRootPanelsBegin = 0x748;
+inline constexpr std::uint32_t kUiRootPanelsEnd = 0xB18;  // inclusive
 
 // ---- Inventories (character.md)
 // ---------------------------------------------------

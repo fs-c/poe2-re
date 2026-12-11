@@ -715,30 +715,62 @@ void entities(Tally& t, const Found& f) {
     });
 }
 
+// {"vt", "visible", "name", "children"} of a control.
+std::string control_json(uintptr_t c) {
+    const auto flags = read<std::uint32_t>(c + o::kUiFlags).value_or(0);
+    return std::format("\"vt\":\"0x{:x}\",\"visible\":{},\"name\":{},\"children\":{}", vt_rva(c),
+                       (flags & o::kUiFlagVisible) != 0,
+                       json_quoted(read_wstring(c + o::kUiName, 128).value_or("?")),
+                       ptr_vector(c + o::kUiChildren, 4096).size());
+}
+
+bool visible(uintptr_t c) {
+    return c != 0 && (read<std::uint32_t>(c + o::kUiFlags).value_or(0) & o::kUiFlagVisible) != 0;
+}
+
 void ui(Tally& t, const Found& f) {
     check(t, "ui", [&](Event& e, std::string& why) {
         if (!need(f.ui_root, "the UI root", why)) {
             return false;
         }
-        const auto flags = read<std::uint32_t>(f.ui_root + o::kUiFlags);
-        e.hex("root_flags", flags.value_or(0));
+        e.hex("root_flags", read<std::uint32_t>(f.ui_root + o::kUiFlags).value_or(0));
+        // The open side panels (ui.md: what HidePanel closes).
+        std::string open = "[";
+        for (std::uint32_t k = 0; k < 2; ++k) {
+            const uintptr_t c = read_ptr(f.ui_root + o::kUiRootOpenPanels + k * 8);
+            open += (k ? "," : "") + (c == 0 ? std::string("null") : "{" + control_json(c) + "}");
+        }
+        e.raw("open_panels", open + "]");
+        e.add("inventory_open", visible(read_ptr(f.ui_root + o::kUiRootInventory)));
+        // The panels the root holds: the visible ones, by offset.
+        std::string panels = "[";
+        int held = 0;
+        for (std::uint32_t at = o::kUiRootPanelsBegin; at <= o::kUiRootPanelsEnd; at += 8) {
+            const uintptr_t c = read_ptr(f.ui_root + at);
+            held += rva(read_ptr(c)) != 0 ? 1 : 0;
+            if (visible(c)) {
+                panels += (panels.size() > 1 ? "," : "") +
+                          std::format("{{\"at\":\"0x{:x}\",{}}}", at, control_json(c));
+            }
+        }
+        e.add("held_panels", held);
+        e.raw("visible_panels", panels + "]");
+        // The root's children: every visible one; the hidden ones counted.
         const auto children = ptr_vector(f.ui_root + o::kUiChildren, 1024);
         e.add("children", std::uint64_t{children.size()});
         std::string out = "[";
-        int wrong_parent = 0;
-        for (std::size_t i = 0; i < children.size() && i < 64; ++i) {
+        int wrong_parent = 0, hidden = 0;
+        for (std::size_t i = 0; i < children.size(); ++i) {
             const uintptr_t c = children[i];
             wrong_parent += read_ptr(c + o::kUiParent) == f.ui_root ? 0 : 1;
-            const auto cf = read<std::uint32_t>(c + o::kUiFlags).value_or(0);
-            out +=
-                (i ? "," : "") + std::format(
-                                     "{{\"i\":{},\"vt\":\"0x{:x}\",\"visible\":{},\"name\":{}"
-                                     ",\"children\":{}}}",
-                                     i, vt_rva(c), (cf & o::kUiFlagVisible) != 0,
-                                     json_quoted(read_wstring(c + o::kUiName, 128).value_or("?")),
-                                     ptr_vector(c + o::kUiChildren, 4096).size());
+            if (!visible(c)) {
+                ++hidden;
+                continue;
+            }
+            out += (out.size() > 1 ? "," : "") + std::format("{{\"i\":{},{}}}", i, control_json(c));
         }
-        e.raw("top", out + "]");
+        e.raw("visible_children", out + "]");
+        e.add("hidden_children", hidden);
         e.add("parent_mismatches", wrong_parent);
         if (wrong_parent != 0) {
             why = "children whose parent is not the root";

@@ -12,8 +12,11 @@ InGameState (vtable 0x3662840, the state agent's)
     -> UI::Controls::InGame::UserInterface_MouseAndKeyboard  (PC; vtable 0x36601a8, 631 slots)
        (Gamepad: UserInterface_Gamepad; both derive ClientCommonUserInterface)
        is a Control: children at +0x10..+0x18, every HUD part and panel below it
-       +0x710 / +0x718  the two open-panel slots (left / right side panel)
+       +0x710 / +0x718  the two open-panel slots (left / right side panel;
+                        confirmed live [0x6b1c55aa]: the inventory opens in +0x718)
        +0x4A0..         HUD menu buttons; +0x748.. +0xB18 panel pointers
+                        (confirmed live [0x6b1c55aa]: +0x748 the inventory panel,
+                        +0x8C8 NPCBuyWindow; 113 of the 122 slots hold a control)
 Escape menu = States::EscapeState on the state stack; its UI is
   UI::Controls::InGame::PauseScreen (ctor 0x30ebc0), loaded from
   Metadata/UI/InGameState/EscapeMenu.ui (HotCoolEscapeMenu.ui when the bool is set)
@@ -189,6 +192,10 @@ InGameState vslot 17 / +0x308.
    abs position (sum of +0x100 up +0xB8) and size (vslot 20, or +0x270).
 2. Open panels: watch UI+0x710/+0x718 while opening inventory, stash, character,
    passive tree; name the +0x748..+0xB18 members by which becomes visible.
+   `tools/deploy.sh capture` logs both (`ui.open_panels`, `ui.visible_panels`
+   by offset). Done for the inventory (+0x748, opens right) and the vendor's
+   NPCBuyWindow (+0x8C8, in neither slot); the stash, character and passive
+   tree panels are still to capture.
 3. Screen mapping: compare `abs * scale(mode) (+ viewport left/top)` with a
    known on-screen control (e.g. the flask bar) at two resolutions; read
    `g_ui_viewport_rect`, `g_ui_scale_*`, byte 0x4bbd4e4.
