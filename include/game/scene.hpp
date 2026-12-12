@@ -7,6 +7,7 @@
 // the player's action changes (what it does, as it does it).
 
 #include "game/access.hpp"
+#include "game/strongbox_probe.hpp"
 
 #include <array>
 #include <cstdint>
@@ -110,6 +111,7 @@ class Reader {
 
     Scene scene_;
     ComponentIndex index_;
+    StrongboxProbe strongboxes_;
     double walk_at_ = -1e9;   // seconds, when last read
     double marks_at_ = -1e9;
     std::uintptr_t last_action_ = 0;

@@ -76,6 +76,7 @@ add_library(poe2-inproc SHARED
     src/game/memory.cpp
     src/game/pattern.cpp
     src/game/scene.cpp
+    src/game/strongbox_probe.cpp
     src/ui/map.cpp
     src/ui/marks.cpp
     src/ui/panel.cpp

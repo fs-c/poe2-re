@@ -77,6 +77,7 @@ const Scene& Reader::read_scene(bool want_map) {
         // A new area: its types and entities are new too.
         s.world = r.world;
         index_.clear();
+        strongboxes_.clear();
         logged_no_rarity_ = false;
         s.walk.reset();
         s.marks.clear();
@@ -182,6 +183,7 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
             if (entity == player) {
                 continue;
             }
+            strongboxes_.see(index_, id, entity, active);
             Mark m;
             m.active = active;
             if (const uintptr_t icon = index_.find(entity, "MinimapIcon"); icon != 0) {
@@ -227,6 +229,7 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
             marks.push_back(std::move(m));
         }
     }
+    strongboxes_.done();
     scene_.marks = std::move(marks);
 }
 
