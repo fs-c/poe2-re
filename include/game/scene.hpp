@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace poe2::game {
@@ -52,20 +53,48 @@ enum class MarkKind : std::uint8_t {
     Exit,         // a MinimapIcon on an AreaTransition
     Poi,          // any other MinimapIcon
     OtherPlayer,  // a player that is not ours
+    // Without a MinimapIcon (docs/game/entities.md "Chest", "Targetable"):
+    Chest,         // a Chest not opened, opened by a click
+    Breakable,     // a Chest not opened, opened by damage (barrels, pots)
+    Interactable,  // anything else targetable with an InteractionAction
 };
 
-// A monster's rarity, ObjectMagicProperties' (docs/game/entities.md). Bosses
-// are unique.
+// A monster's or a chest's rarity, ObjectMagicProperties' (docs/game/entities.md).
+// Bosses are unique.
 enum class Rarity : std::uint8_t { Normal, Magic, Rare, Unique };
 
-// An entity the map marks, at its grid position.
+// An entity the map marks, at its grid position. The game holds only what
+// is near the player, so the reader remembers each mark when it is no longer
+// held: where it was last seen.
 struct Mark {
     MarkKind kind = MarkKind::Poi;
     float x = 0.0f;  // grid
     float y = 0.0f;
     bool active = true;  // in the active entity map (awake), else the other
-    Rarity rarity = Rarity::Normal;  // a monster's
-    std::string icon;    // the MinimapIcons Id (a POI's or an exit's)
+    Rarity rarity = Rarity::Normal;  // a monster's or a chest's
+    // A POI's or an exit's MinimapIcons Id; else the name in the entity's
+    // metadata path (a chest's, a breakable's, an interactable's).
+    std::string name;
+    std::uint32_t id = 0;  // the entity's, in the entity maps
+    bool moves = false;    // a monster or a player: where it was last seen is a guess
+    float unseen_s = 0.0f;  // seconds since the game last held it; 0 while it does
+};
+
+// How long a mark that moves is remembered once the game no longer holds it.
+inline constexpr float kLastSeenFor = 60.0f;
+
+// What the minimap has revealed (docs/game/world.md "Minimap"): a value a
+// tile, 0 unexplored to 1 explored, fading out at the edge of what the player
+// came near.
+struct Explored {
+    bool all = false;  // the whole area is revealed (towns)
+    int width = 0;     // tiles, as the walk grid's
+    int height = 0;
+    std::vector<float> value;  // x + width * y
+
+    // At grid cell (gx, gy), between the tiles' centres.
+    [[nodiscard]] float at(float gx, float gy) const;
+    bool operator==(const Explored&) const = default;
 };
 
 struct Scene {
@@ -85,9 +114,12 @@ struct Scene {
     // be in its way (Reader::read_cover).
     std::string cover;
 
-    // Read only while wanted (Reader::update): the walk grid (a new object
-    // when it changed) and the marks.
+    // Read only while wanted (Reader::update): the walk grid and what is
+    // explored (each a new object when it changed; explored is null when the
+    // game's could not be read), and the marks: those held now and those
+    // remembered.
     std::shared_ptr<const WalkGrid> walk;
+    std::shared_ptr<const Explored> explored;
     std::vector<Mark> marks;
 };
 
@@ -103,15 +135,29 @@ class Reader {
    private:
     const Scene& read_scene(bool want_map);
     void read_walk(std::uintptr_t world);
+    void read_explored(std::uintptr_t in_game, std::uintptr_t world);
     void read_marks(std::uintptr_t world, std::uintptr_t player);
+    void log_marks_left();
     void log_action(std::uintptr_t player);
     // Scene::cover (docs/game/ui.md "What covers the view"); false when the
     // UI root is not as expected.
     bool read_cover(const Roots& r);
 
+    // A mark and when the game last held it.
+    struct Known {
+        Mark mark;
+        double seen_at = 0.0;  // seconds
+        bool held = true;      // at the last read
+    };
+
     Scene scene_;
     ComponentIndex index_;
     StrongboxProbe strongboxes_;
+    std::unordered_map<std::uint32_t, Known> known_;  // by entity id, this area's
+    // How far from the player marks were when the game stopped holding them
+    // (alive), this area: how far it holds them (logged on leaving the area).
+    std::vector<float> left_at_;
+    std::string explored_why_;  // logged once an area when it cannot be read
     double walk_at_ = -1e9;   // seconds, when last read
     double marks_at_ = -1e9;
     std::uintptr_t last_action_ = 0;

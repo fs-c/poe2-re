@@ -37,6 +37,8 @@ typedef struct InventoryEntry InventoryEntry;
 typedef struct InventoryHolder InventoryHolder;
 typedef struct InventorySet InventorySet;
 typedef struct Life Life;
+typedef struct Chest Chest;
+typedef struct ChestDescriptor ChestDescriptor;
 typedef struct LifeSpiritEntry LifeSpiritEntry;
 typedef struct ObjectMagicProperties ObjectMagicProperties;
 typedef struct Packet Packet;
@@ -69,6 +71,9 @@ typedef struct UiViewportRect UiViewportRect;
 typedef struct UiWidget UiWidget;
 typedef struct UseSkillPayload UseSkillPayload;
 typedef struct VitalPool VitalPool;
+typedef struct MinimapVisibility MinimapVisibility;
+typedef struct VisibilityGrid VisibilityGrid;
+typedef struct MinimapReveal MinimapReveal;
 
 // ---- docs/game/control-flow.md ------------------------------------------------
 /* TheGame: state machine (0x148 bytes). g_the_game = 0x4c12098 */
@@ -315,6 +320,43 @@ struct GameObject {
     uint32_t *ids_begin, *ids_end, *ids_cap;             // +0xE8
     uint8_t _100[0x180];
 };                                // sizeof == 0x280
+// The Chest section of a .ot (build 0x6b1d2c23). confirmed: the keys
+// ChestDescriptor::parse_bool/_float/_int/_string store, by name.
+struct ChestDescriptor {
+    uint8_t _00[0x20];
+    uint8_t opening_destroys;     // +0x20
+    uint8_t large;                // +0x21
+    uint8_t axis_aligned;         // +0x22
+    uint8_t face_camera;          // +0x23
+    uint8_t open_on_damage;       // +0x24  breakables (guess: barrels, pots)
+    uint8_t locked;               // +0x25
+    uint8_t open_chest_when_daemons_die; // +0x26
+    uint8_t allocate_to_area_owner; // +0x27
+    uint8_t disable_initial_animation_state; // +0x28
+    uint8_t require_map_owner;    // +0x29
+    uint8_t silent_lock;          // +0x2A
+    uint8_t max_quality;          // +0x2B
+    int32_t rarity;               // +0x2C
+    void *quest_item;             // +0x30  resource
+    uint8_t _38[0x10];
+    void *_48;                    // +0x48  set: opening waits on the StateMachine "started" (guess: strongboxes)
+    uint8_t _50[0x08];
+    float long_opening_time;      // +0x58
+    float item_drop_delay;        // +0x5C
+    uint8_t _60[0x04];
+    int32_t drop_slots;           // +0x64
+};
+// Component "Chest" (Game::Components::Chest::Chest 0x20c61a0; ClientChest
+// 0x1E0 bytes). confirmed: the ctor.
+struct Chest {
+    Component base;               // +0x00
+    uint8_t _11[0x14F];
+    ChestDescriptor *descriptor;  // +0x160
+    uint8_t opened;               // +0x168  (confirmed: ctor 0; read as opened by 62 callers)
+    uint8_t locked;               // +0x169  descriptor->locked at construction
+    uint8_t _16a[0x0A];
+    float item_drop_delay;        // +0x174
+};
 
 // ---- docs/game/world.md -------------------------------------------------------
 // Offsets relative to each struct; build 0x6b1badc3.
@@ -335,6 +377,35 @@ struct TileHeightOverlay {      // 0x30
     char     _pad20[0x10];
 };
 struct StdVectorU8 { uint8_t* begin; uint8_t* end; uint8_t* cap; };
+// What the minimap has revealed, at InGameState+0x5A0 (build 0x6b1d2c23).
+// confirmed: minimap_visibility_construct, minimap_visibility_flush_reveals;
+// the grid read live (as the tile map's size, 0..1, 1 at the player).
+struct VisibilityGrid {
+    int32_t width;              // 0x00  tiles (confirmed live: the tile map's cols)
+    int32_t height;             // 0x04  tiles
+    float   width_f;            // 0x08  the same, as floats (confirmed live)
+    float   height_f;           // 0x0C
+    float*  values_begin;       // 0x10  vector<float> x + width * y, 0..1 (confirmed live)
+    float*  values_end;         // 0x18
+    float*  values_cap;         // 0x20
+};
+struct MinimapReveal { float x, y, radius; };  // tiles (world / 250)
+struct MinimapVisibility {
+    void*   owner;              // 0x000  set by the ctor's second argument
+    char    _pad008[0x58];
+    uint8_t walkable_revealed;  // 0x060  towns: all walkable ground revealed (confirmed)
+    uint8_t fully_revealed;     // 0x061  (confirmed)
+    uint8_t reset;              // 0x062  clears the grid on the next flush (confirmed)
+    char    _pad063[5];
+    MinimapReveal* reveals_begin;  // 0x068  queued by InGameState::queue_minimap_reveal (confirmed)
+    MinimapReveal* reveals_end;    // 0x070
+    MinimapReveal* reveals_cap;    // 0x078
+    char    _pad080[0x18];
+    float   revealed_bound[4];  // 0x098  (confirmed)
+    uint8_t has_revealed_bound; // 0x0A8  (confirmed)
+    char    _pad0a9[0x1FF];
+    VisibilityGrid* grid;       // 0x2A8  (confirmed)
+};
 struct TileMap {                // base of Terrain::ClientTileMap
     void*        vtable;        // 0x000
     void*        world;         // 0x008

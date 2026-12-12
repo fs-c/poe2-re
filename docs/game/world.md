@@ -226,9 +226,28 @@ PoE 2: controller at InGameState+0x328, matrices at controller+0xA0+(0x1F0/0x170
   object (type+0x50), +0x38 u8 from type flag (guess: hidden, PoE 1 had +0x3C).
   Type parser 0x21e9fa0 ("Invalid minimap icon index").
 - The minimap is drawn from the walkability data by the renderer (shaders
-  `Minimap_Walkability_Pixel`, "visibility_walkable_revealed" in 0x13f2980;
-  `Terrain::MinimapGenerator` builds tile textures). Exploration state is a GPU
-  visibility texture (GEAL `RevealMinimapInRadius`), not looked at further.
+  `Minimap_Walkability_Pixel`; `Terrain::MinimapGenerator` builds tile
+  textures).
+- **What it has revealed** (build 0x6b1d2c23) is kept twice: a GPU visibility
+  texture and, on the CPU, a grid of a float per tile. Both live in a
+  `MinimapVisibility` at **InGameState+0x5A0** (ctor
+  `minimap_visibility_construct` 0x13ea180; layout in re/types.h):
+  `InGameState::queue_minimap_reveal` (vslot 31, 0x11dc5b0) queues
+  `{x, y, radius}` in tiles (world * 0.004) at `+0x68`;
+  `minimap_visibility_flush_reveals` (0x13f2d10, from the in-game state's
+  vslot 2) renders each into the texture (`minimap_visibility_render_reveal`,
+  shader `Minimap_Visibility_Pixel`, param `visibility_radius`) and max-blends
+  it into the grid (`minimap_visibility_grid_reveal` 0x13e9ef0:
+  `max(cell, clamp(2 * (1 - d / r), 0, 1))`, so 1 out to half the radius, 0 at
+  it). The grid, `VisibilityGrid*` at `+0x2A8`: `i32 width, height` (tiles),
+  the same as floats at `+0x08`, `vector<float>` at `+0x10`, `x + width * y`.
+  Flags: `+0x60` all walkable ground revealed (set for towns and hideouts by
+  `maybe_InGameState::update_minimap_reveal_mode`), `+0x61` everything
+  revealed, `+0x62` reset. **confirmed live [0x6b1d2c23]** (capture
+  `explored`, G1_9): 69 x 69, the tile map's size; values in 0..1 (4062 zero,
+  377 one, 322 between); 1 at the player's tile. Who queues the player's
+  reveals, and with what radius, was not found (vslot 31 is called
+  virtually); the overlay reads the grid, so it does not need it.
 
 ## Open questions / to confirm live
 

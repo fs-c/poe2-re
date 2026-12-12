@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
+#include <unordered_set>
 
 namespace poe2::game {
 namespace {
@@ -19,6 +21,22 @@ namespace o = off;
 // again while a map wants them.
 constexpr double kWalkEvery = 2.0;
 constexpr double kMarksEvery = 0.25;
+// Within this many cells of the player the game holds every entity there is
+// (docs/game/entities.md "How far the game holds entities": monsters and
+// chests seen held up to ~185): a remembered mark there that it does not hold
+// is gone.
+constexpr float kHeldWithin = 150.0f;
+
+// The name in an entity's metadata path, its last part without the "@<n>"
+// (".../Chests/BuriedCache@12" -> "BuriedCache").
+std::string metadata_name(uintptr_t entity) {
+    std::string path = object_path(entity);
+    if (const auto at = path.rfind('@'); at != std::string::npos) {
+        path.resize(at);
+    }
+    const auto slash = path.rfind('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
 
 double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
@@ -26,6 +44,30 @@ double now_s() {
 }
 
 }  // namespace
+
+float Explored::at(float gx, float gy) const {
+    if (all) {
+        return 1.0f;
+    }
+    // Tile coordinates, with each tile's value at its centre.
+    const float tx = gx / static_cast<float>(off::kCellsPerTile) - 0.5f;
+    const float ty = gy / static_cast<float>(off::kCellsPerTile) - 0.5f;
+    const float fx = std::floor(tx);
+    const float fy = std::floor(ty);
+    const auto v = [&](int x, int y) {
+        x = std::clamp(x, 0, width - 1);
+        y = std::clamp(y, 0, height - 1);
+        return value[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                     static_cast<std::size_t>(x)];
+    };
+    const int x0 = static_cast<int>(fx);
+    const int y0 = static_cast<int>(fy);
+    const float u = tx - fx;
+    const float w = ty - fy;
+    const float top = v(x0, y0) + (v(x0 + 1, y0) - v(x0, y0)) * u;
+    const float bottom = v(x0, y0 + 1) + (v(x0 + 1, y0 + 1) - v(x0, y0 + 1)) * u;
+    return top + (bottom - top) * w;
+}
 
 bool CameraView::project(float x, float y, float z, float dw, float dh, float* sx, float* sy) const {
     const float v[4] = {x, y, z, 1.0f};
@@ -75,12 +117,16 @@ const Scene& Reader::read_scene(bool want_map) {
     }
     if (r.world != s.world) {
         // A new area: its types and entities are new too.
+        log_marks_left();
         s.world = r.world;
         index_.clear();
         strongboxes_.clear();
         logged_no_rarity_ = false;
         s.walk.reset();
+        s.explored.reset();
         s.marks.clear();
+        known_.clear();
+        explored_why_.clear();
         walk_at_ = marks_at_ = -1e9;
         const uintptr_t area = read_ptr(r.world + o::kWorldArea);
         s.area_id = read_wcstr(read_ptr(area), 128).value_or("?");
@@ -127,6 +173,7 @@ const Scene& Reader::read_scene(bool want_map) {
         }
         if (t - marks_at_ >= kMarksEvery) {
             marks_at_ = t;
+            read_explored(r.in_game, r.world);
             read_marks(r.world, r.player);
         }
     }
@@ -165,14 +212,60 @@ void Reader::read_walk(uintptr_t world) {
     }
 }
 
+void Reader::read_explored(uintptr_t in_game, uintptr_t world) {
+    const uintptr_t vis = read_ptr(in_game + o::kInGameMinimapVisibility);
+    const uintptr_t grid = read_ptr(vis + o::kVisibilityGrid);
+    const auto walkable = read<std::uint8_t>(vis + o::kVisibilityWalkableRevealed);
+    const auto fully = read<std::uint8_t>(vis + o::kVisibilityFullyRevealed);
+    const auto w = read<std::int32_t>(grid + o::kVisibilityGridWidth);
+    const auto h = read<std::int32_t>(grid + o::kVisibilityGridHeight);
+    const uintptr_t begin = read_ptr(grid + o::kVisibilityGridValues);
+    const uintptr_t end = read_ptr(grid + o::kVisibilityGridValues + 8);
+    const auto cols = read<std::int32_t>(world + o::kWorldTileMap + o::kTileMapCols);
+    const auto rows = read<std::int32_t>(world + o::kWorldTileMap + o::kTileMapRows);
+    std::string why;
+    auto e = std::make_shared<Explored>();
+    if (vis == 0 || grid == 0 || !walkable || !fully || !w || !h || !cols || !rows) {
+        why = "unreadable";
+    } else if (*w != *cols || *h != *rows) {
+        why = std::format("the grid is {}x{} tiles, the area {}x{}", *w, *h, *cols, *rows);
+    } else if (begin == 0 || end < begin ||
+               end - begin != static_cast<uintptr_t>(*w) * static_cast<uintptr_t>(*h) * 4) {
+        why = "its values are not width * height floats";
+    } else {
+        e->all = *walkable != 0 || *fully != 0;
+        e->width = *w;
+        e->height = *h;
+        e->value.resize(static_cast<std::size_t>(*w) * static_cast<std::size_t>(*h));
+        if (!read_bytes(begin, e->value.data(), e->value.size() * sizeof(float))) {
+            why = "its values are unreadable";
+        }
+    }
+    if (!why.empty()) {
+        // Without it the map draws all as explored; said once an area.
+        scene_.explored.reset();
+        if (explored_why_ != why) {
+            explored_why_ = why;
+            auto ev = events().event("explored");
+            ev.add("ok", false).add("why", why);
+            events().write(std::move(ev));
+        }
+        return;
+    }
+    if (!scene_.explored || !(*scene_.explored == *e)) {
+        scene_.explored = std::move(e);
+    }
+}
+
 void Reader::read_marks(uintptr_t world, uintptr_t player) {
-    std::vector<Mark> marks;
+    const double now = now_s();
     const auto team_of = [](uintptr_t entity) {
         return read<std::uint16_t>(read_ptr(entity + o::kObjectPositioned) + o::kPositionedTeam)
                    .value_or(0) &
                0x7FFF;
     };
     const int player_team = team_of(player);
+    std::unordered_set<std::uint32_t> held;
     const uintptr_t mgr = world + o::kWorldEntityManager;
     for (const auto& [at, active] : {std::pair{o::kEntityMapA, true}, std::pair{o::kEntityMapB, false}}) {
         std::vector<std::pair<std::uint32_t, uintptr_t>> nodes;
@@ -184,21 +277,25 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
                 continue;
             }
             strongboxes_.see(index_, id, entity, active);
+            held.insert(id);
             Mark m;
+            m.id = id;
             m.active = active;
+            const bool monster = index_.find(entity, "Monster") != 0;
+            const bool other_player = index_.find(entity, "Player") != 0;
+            m.moves = monster || other_player;
+            bool marked = true;
             if (const uintptr_t icon = index_.find(entity, "MinimapIcon"); icon != 0) {
                 m.kind = index_.find(entity, "AreaTransition") != 0 ? MarkKind::Exit : MarkKind::Poi;
-                m.icon = read_wcstr(read_ptr(read_ptr(icon + o::kMinimapIconRow)), 96).value_or("");
-            } else if (index_.find(entity, "Monster") != 0) {
+                m.name = read_wcstr(read_ptr(read_ptr(icon + o::kMinimapIconRow)), 96).value_or("");
+            } else if (monster) {
                 const auto life =
                     read<std::int32_t>(index_.find(entity, "Life") + o::kLifeLife + o::kPoolCurrent);
-                if (team_of(entity) == player_team || !life || *life <= 0) {
-                    continue;
-                }
                 const auto rarity =
                     read<std::uint32_t>(index_.find(entity, "ObjectMagicProperties") +
                                         o::kObjectMagicPropertiesRarity);
-                if (!rarity || *rarity > static_cast<std::uint32_t>(Rarity::Unique)) {
+                marked = team_of(entity) != player_team && life && *life > 0;
+                if (marked && (!rarity || *rarity > static_cast<std::uint32_t>(Rarity::Unique))) {
                     // Every hostile monster has one (the capture's "monsters"
                     // check): one without is left off the map, and told.
                     if (!logged_no_rarity_) {
@@ -209,28 +306,82 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
                         e.add("rarity", static_cast<std::int64_t>(rarity.value_or(~0u)));
                         events().write(std::move(e));
                     }
-                    continue;
+                    marked = false;
                 }
                 m.kind = MarkKind::Monster;
-                m.rarity = static_cast<Rarity>(*rarity);
-            } else if (index_.find(entity, "Player") != 0) {
+                m.rarity = static_cast<Rarity>(rarity.value_or(0));
+            } else if (other_player) {
                 m.kind = MarkKind::OtherPlayer;
+            } else if (const uintptr_t chest = index_.find(entity, "Chest"); chest != 0) {
+                const uintptr_t desc = read_ptr(chest + o::kChestDescriptor);
+                const auto opened = read<std::uint8_t>(chest + o::kChestOpened);
+                const auto by_damage = read<std::uint8_t>(desc + o::kChestDescOpenOnDamage);
+                marked = opened && *opened == 0 && by_damage;
+                m.kind = by_damage && *by_damage != 0 ? MarkKind::Breakable : MarkKind::Chest;
+                m.name = metadata_name(entity);
+            } else if (index_.find(entity, "InteractionAction") != 0) {
+                const auto targetable = read<std::uint8_t>(index_.find(entity, "Targetable") +
+                                                           o::kTargetableTargetable);
+                marked = targetable && *targetable != 0 && index_.find(entity, "WorldItem") == 0;
+                m.kind = MarkKind::Interactable;
+                m.name = metadata_name(entity);
             } else {
-                continue;
+                marked = false;
             }
             const uintptr_t pos = read_ptr(entity + o::kObjectPositioned);
             const auto x = read<float>(pos + o::kPositionedWorld);
             const auto y = read<float>(pos + o::kPositionedWorld + 4);
-            if (!x || !y) {
+            if (!marked || !x || !y) {
+                // Held but not marked (dead, an icon taken away): forgotten.
+                known_.erase(id);
                 continue;
             }
             m.x = *x / o::kWorldPerGrid;
             m.y = *y / o::kWorldPerGrid;
-            marks.push_back(std::move(m));
+            known_[id] = Known{std::move(m), now, true};
         }
     }
     strongboxes_.done();
-    scene_.marks = std::move(marks);
+
+    scene_.marks.clear();
+    for (auto it = known_.begin(); it != known_.end();) {
+        Known& k = it->second;
+        if (!held.contains(it->first)) {
+            const float d = std::hypot(k.mark.x - scene_.player_x, k.mark.y - scene_.player_y);
+            if (k.held) {
+                left_at_.push_back(d);
+                k.held = false;
+            }
+            k.mark.unseen_s = static_cast<float>(now - k.seen_at);
+            // Near enough that the game would hold it: gone. A mark that moves
+            // is a guess for only so long.
+            if (d < kHeldWithin || (k.mark.moves && k.mark.unseen_s > kLastSeenFor)) {
+                it = known_.erase(it);
+                continue;
+            }
+        } else {
+            k.mark.unseen_s = 0.0f;
+        }
+        scene_.marks.push_back(k.mark);
+        ++it;
+    }
+}
+
+// How far from the player the game stopped holding marks (alive) in the area
+// left: the distance kHeldWithin stands for.
+void Reader::log_marks_left() {
+    if (left_at_.empty()) {
+        return;
+    }
+    std::ranges::sort(left_at_);
+    const auto at = [&](double q) {
+        return left_at_[static_cast<std::size_t>(q * static_cast<double>(left_at_.size() - 1))];
+    };
+    auto e = events().event("marks_left");
+    e.add("area", scene_.area_id).add("count", static_cast<std::uint64_t>(left_at_.size()));
+    e.add("min", at(0.0)).add("p10", at(0.1)).add("median", at(0.5)).add("max", at(1.0));
+    events().write(std::move(e));
+    left_at_.clear();
 }
 
 bool Reader::read_cover(const Roots& r) {

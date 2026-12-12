@@ -48,14 +48,21 @@ and one load (about 0.2 s). F10 shows and hides the panel.
 
 F11 shows the area map (`src/ui/map.cpp`, after poe-re's): the walls and ground
 of the walk grid, the player, monsters (filled awake, hollow asleep), exits,
-and everything with a minimap icon, by its icon's name. Shift+F11 switches it
+everything with a minimap icon, by its icon's name, and what has none but can
+be opened or used: chests not opened, breakables (hidden by default) and
+other interactables, by the name in their metadata path. What the game's
+minimap has not revealed yet is drawn dimmer. The game holds only what is near
+the player, so the map remembers marks once it lets them go: exits and POIs
+stay until the player comes back near and finds them gone, monsters and other
+players show greyed where they were last seen, fading out over a minute. Shift+F11 switches it
 between a window and an overlay over the whole screen, drawn as the game
 draws the ground about the player. It is click-through unless Ctrl is held:
 then drag pans, the wheel zooms, double-click follows the player again. Its
 options are in the panel, saved with ImGui's in `%APPDATA%\poe2-re\imgui.ini`:
-the map tab's look view has each layout's look and contrast (a dark halo
-under walls, marks and labels, two-tone dashed walls, a pulse), its marks view
-each kind of mark's (`monster`, `monster asleep`, `player`, or a MinimapIcons Id): shown,
+the map tab's look view has each layout's look, contrast (a dark halo
+under walls, marks and labels, two-tone dashed walls, a pulse) and memory
+(how dim the unexplored, how strong the last seen), its marks view
+each kind of mark's (`monster`, `monster asleep`, `player`, a MinimapIcons Id, or a chest's, breakable's or interactable's metadata name): shown,
 icon, colour, size, label and its text (`src/ui/marks.cpp`). What it shows is read once a frame
 (`src/game/scene.cpp`), which also logs an `area` event on every area change,
 an `action` event whenever the player's action changes, a `scene` event when

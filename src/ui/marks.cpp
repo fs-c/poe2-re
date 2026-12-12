@@ -29,7 +29,7 @@ constexpr const char* kShapeNames =
     "dot\0ring\0ring and dot\0square\0diamond\0triangle\0cross\0plus\0star\0chest\0person\0speech bubble\0"
     "skull\0";
 constexpr int kShapes = 13;
-constexpr int kMarkKinds = 4;
+constexpr int kMarkKinds = 7;
 
 // A kind of mark: what it was first seen as (for its defaults) and its style.
 struct Kind {
@@ -49,9 +49,12 @@ std::string_view key_of(const Mark& m) {
             return "player";
         case MarkKind::Exit:
         case MarkKind::Poi:
+        case MarkKind::Chest:
+        case MarkKind::Breakable:
+        case MarkKind::Interactable:
             break;
     }
-    return m.icon.empty() ? std::string_view("(unnamed icon)") : std::string_view(m.icon);
+    return m.name.empty() ? std::string_view("(unnamed)") : std::string_view(m.name);
 }
 
 // The built-in kinds sort before the icons'.
@@ -87,6 +90,22 @@ MarkStyle default_style(MarkKind kind, bool active, std::string_view key) {
             s.shape = Shape::Triangle;
             s.rgb = 0xFAD25A;
             s.label = true;
+            return s;
+        case MarkKind::Chest:
+            s.shape = Shape::Chest;
+            s.rgb = 0xE6B450;
+            s.size = 0.8f;
+            return s;
+        case MarkKind::Breakable:
+            s.show = false;
+            s.shape = Shape::Square;
+            s.rgb = 0xA08C6E;
+            s.size = 0.5f;
+            return s;
+        case MarkKind::Interactable:
+            s.shape = Shape::Diamond;
+            s.rgb = 0x5AD2C8;
+            s.size = 0.8f;
             return s;
         case MarkKind::Poi:
             break;

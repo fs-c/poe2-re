@@ -220,6 +220,53 @@ PoE 1 had the same two maps, awake at `+0x10` and sleeping at `+0x20` (Area+0xA4
 In PoE 2 new objects go into `+0x20` first, so which map holds the awake
 (nearby) entities is not settled: see the open questions.
 
+### How far the game holds entities
+
+The client holds only what is near the player: walking away, monsters, chests
+and POIs leave both maps, and come back (same id) on return. **confirmed live
+[0x6b1d2c23]** (capture `map_entities` `farthest`, G1_9 Tomb of the Consort):
+held monsters up to 174 cells from the player, chests 184, minimap icons 215;
+a few icons were held from anywhere in the area (947 cells: exits, the boss
+room's icon). That is well beyond what the minimap reveals about the player
+(world.md "Minimap"). The map's reader (`src/game/scene.cpp`) remembers marks
+once they leave, and takes a remembered mark within 150 cells of the player
+that the game does not hold for gone. Open: the exact radius, and whether it
+is a circle; the reader logs a `marks_left` event on each area change (how far
+marks were when they left: min, p10, median, max) to settle it.
+
+### Chest
+
+Component `Chest` (ctor `Game::Components::Chest::Chest` 0x20c61a0, made by
+`maybe_ClientChestDescriptor::create_component` 0x1908e80; layout in
+re/types.h). **confirmed from code [0x6b1d2c23]**:
+
+| Off | What | How known |
+|---|---|---|
+| +0x160 | `ChestDescriptor*`: the type's `.ot` Chest section | ctor; its keys are stored by `ChestDescriptor::parse_bool` 0x20c5460 (and `_float`, `_int`, `_string`) by name |
+| +0x168 | u8 opened | ctor sets 0; read as the gate on opening by 62 callers (as PoE 1's `kChestOpened` 0x168) |
+| +0x169 | u8 locked | ctor copies the descriptor's `locked` (+0x25) |
+
+The descriptor's flags: `+0x20 opening_destroys`, `+0x21 large`,
+`+0x24 open_on_damage`, `+0x25 locked`, `+0x2A silent_lock`, `+0x2C rarity`;
+`+0x48` set means opening waits on the StateMachine's `started` (guess:
+strongboxes and other encounters). The map (`src/game/scene.cpp`) marks a
+Chest without a MinimapIcon that is not opened: a *breakable* when
+`open_on_damage` (guess: barrels, pots; hidden by default), else a *chest*,
+each kind by its metadata name. Open: whether a buried cache is a Chest at all
+(capture `nearby` next to one), and whether `opening_destroys` and
+`open_on_damage` separate breakables from caches as expected.
+
+### Targetable
+
+Component `Targetable`: a block of u8 flags at `+0x68..+0x77` and a pointer
+at `+0x48` to its type's data. The targeting check (0x1f22e0) rejects an entity
+when `+0x69` is 0, or `+0x73`/`+0x74` are set. Live [0x6b1d2c23] (capture
+`nearby`): `+0x69` is 1 on monsters, an area transition and a checkpoint.
+The map marks an entity with an `InteractionAction` while `+0x69` is set
+(an *interactable*, by its metadata name). Open: whether `+0x69` clears once
+it is used (a lever pulled, a shrine taken), as PoE 1's `+0x50` did for doors
+and opened chests.
+
 ## Key functions
 
 | RVA | Name | What |

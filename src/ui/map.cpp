@@ -18,6 +18,7 @@
 namespace poe2::ui {
 namespace {
 
+using game::Explored;
 using game::Mark;
 using game::MarkKind;
 using game::Scene;
@@ -60,6 +61,11 @@ struct Look {
     // How far the walls swing towards the halo colour and back, every
     // kPulsePeriod seconds.
     float pulse = 0.0f;
+    // Walls and ground not yet explored, as a part of their opacity.
+    float unexplored = 0.35f;
+    // A monster or player the game no longer holds, where it was last seen:
+    // as a part of its opacity, fading out over game::kLastSeenFor.
+    float last_seen = 0.5f;
 };
 
 constexpr double kPulsePeriod = 1.6;
@@ -155,9 +161,12 @@ struct TerrainRect {
     std::uint8_t n;
 };
 
+// No rectangle spans more than a tile's worth of blocks (at least one) either
+// way, so that one sample of what is explored stands for all of it.
 std::vector<TerrainRect> fill_mesh(const Blocks& b) {
     std::vector<TerrainRect> mesh;
     const int step = b.step;
+    const int span = (std::max)(1, game::off::kCellsPerTile / step);
     // Indices into mesh of the rectangles still growing from the row above.
     std::vector<std::size_t> open;
     std::vector<std::size_t> next;
@@ -168,7 +177,7 @@ std::vector<TerrainRect> fill_mesh(const Blocks& b) {
         while (cx < b.cols) {
             const std::uint8_t n = b.at(cx, cy);
             int end = cx + 1;
-            while (end < b.cols && b.at(end, cy) == n) {
+            while (end < b.cols && end - cx < span && b.at(end, cy) == n) {
                 ++end;
             }
             if (n != 0) {
@@ -176,7 +185,8 @@ std::vector<TerrainRect> fill_mesh(const Blocks& b) {
                     ++o;
                 }
                 if (o < open.size() && mesh[open[o]].x == cx * step &&
-                    mesh[open[o]].w == (end - cx) * step && mesh[open[o]].n == n) {
+                    mesh[open[o]].w == (end - cx) * step && mesh[open[o]].n == n &&
+                    mesh[open[o]].h < span * step) {
                     mesh[open[o]].h += step;
                     next.push_back(open[o]);
                 } else {
@@ -243,6 +253,8 @@ void simplify(const std::vector<HalfPoint>& pts,
         }
     }
 }
+
+constexpr float kWallPiece = 6.0f;
 
 // The walls: marching squares over the blocks' centres (walkable where the
 // nibble is not 0), chained into closed loops and straightened to within
@@ -364,6 +376,20 @@ std::vector<Contour> wall_contours(const Blocks& b) {
             c.x1 = (std::max)(c.x1, p.x);
             c.y1 = (std::max)(c.y1, p.y);
         }
+        // No segment longer than kWallPiece cells, so that one sample of what
+        // is explored stands for each.
+        std::vector<ImVec2> pieces;
+        for (std::size_t i = 0; i < c.pts.size(); ++i) {
+            const ImVec2 a = c.pts[i];
+            const ImVec2 q = c.pts[(i + 1) % c.pts.size()];
+            const float len = std::hypot(q.x - a.x, q.y - a.y);
+            const int n = (std::max)(1, static_cast<int>(std::ceil(len / kWallPiece)));
+            for (int k = 0; k < n; ++k) {
+                const float t = static_cast<float>(k) / static_cast<float>(n);
+                pieces.emplace_back(a.x + (q.x - a.x) * t, a.y + (q.y - a.y) * t);
+            }
+        }
+        c.pts = std::move(pieces);
         if (c.pts.size() >= 3) {
             out.push_back(std::move(c));
         }
@@ -532,12 +558,17 @@ ImU32 halo_color(const Look& look, float alpha) {
     return with_alpha(look.halo_rgb, look.halo * alpha);
 }
 
-// A label left-aligned at `at`, ringed in the halo colour.
-void draw_label(ImDrawList* dl, const Look& look, ImVec2 at, ImU32 color, std::string_view text) {
+// A label left-aligned at `at`, ringed in the halo colour at `alpha`.
+void draw_label(ImDrawList* dl,
+                const Look& look,
+                float alpha,
+                ImVec2 at,
+                ImU32 color,
+                std::string_view text) {
     const char* begin = text.data();
     const char* end = begin + text.size();
     if (look.halo > 0.0f) {
-        const ImU32 ring = halo_color(look, look.marks);
+        const ImU32 ring = halo_color(look, alpha);
         const float o = (std::max)(1.0f, std::round(look.halo_width));
         for (const auto [dx, dy] : {std::pair{-o, -o}, {0.0f, -o}, {o, -o}, {-o, 0.0f}, {o, 0.0f},
                                     {-o, o}, {0.0f, o}, {o, o}}) {
@@ -547,48 +578,63 @@ void draw_label(ImDrawList* dl, const Look& look, ImVec2 at, ImU32 color, std::s
     dl->AddText(at, color, begin, end);
 }
 
+// A mark the game no longer holds that moves: greyed and faded by the look's
+// last_seen, then out over game::kLastSeenFor. Others as they are.
+float last_seen_alpha(const Mark& m, const Look& look) {
+    if (m.unseen_s <= 0.0f || !m.moves) {
+        return 1.0f;
+    }
+    return look.last_seen * std::clamp(1.0f - m.unseen_s / game::kLastSeenFor, 0.0f, 1.0f);
+}
+
 void draw_marks(ImDrawList* dl, const Scene& scene, const Look& look, const Xform& x) {
     struct Drawn {
         ImVec2 p;
         float r;
         const MarkStyle* style;
         std::string_view label;
+        float alpha;  // the look's marks opacity, times last_seen_alpha
+        int rgb;
     };
     std::vector<Drawn> drawn;
     drawn.reserve(scene.marks.size());
     for (const Mark& m : scene.marks) {
         std::string_view label;
         const MarkStyle& s = mark_style(m, &label);
-        if (s.show) {
-            drawn.push_back({x.to_screen(m.x, m.y), 3.0f * look.mark_size * s.size, &s, label});
+        const float seen = last_seen_alpha(m, look);
+        if (s.show && seen > 0.0f) {
+            drawn.push_back({x.to_screen(m.x, m.y), 3.0f * look.mark_size * s.size, &s, label,
+                             look.marks * seen, seen < 1.0f ? mixed(s.rgb, 0x808080, 0.5f) : s.rgb});
         }
     }
-    // The bigger over the smaller: a boss over its minions.
-    std::ranges::stable_sort(drawn, {}, &Drawn::r);
-    // Every halo first, so none covers a mark.
+    // The last seen under those held, then the bigger over the smaller (a boss
+    // over its minions); every halo under every mark.
+    std::ranges::stable_sort(drawn, [](const Drawn& a, const Drawn& b) {
+        return a.alpha != b.alpha ? a.alpha < b.alpha : a.r < b.r;
+    });
     if (look.halo > 0.0f) {
-        const ImU32 ring = halo_color(look, look.marks);
         for (const Drawn& d : drawn) {
-            draw_shape(dl, d.style->shape, d.p, d.r, look.halo_width, ring);
+            draw_shape(dl, d.style->shape, d.p, d.r, look.halo_width, halo_color(look, d.alpha));
         }
     }
     for (const Drawn& d : drawn) {
-        draw_shape(dl, d.style->shape, d.p, d.r, 0.0f, with_alpha(d.style->rgb, look.marks));
+        draw_shape(dl, d.style->shape, d.p, d.r, 0.0f, with_alpha(d.rgb, d.alpha));
     }
     const float line = ImGui::GetTextLineHeight();
     for (const Drawn& d : drawn) {
         if (d.style->label && !d.label.empty()) {
             const ImVec2 at(d.p.x + shape_extent(d.style->shape, d.r) + 3.0f, d.p.y - line * 0.5f);
-            draw_label(dl, look, at, with_alpha(d.style->rgb, look.marks), d.label);
+            draw_label(dl, look, d.alpha, at, with_alpha(d.rgb, d.alpha), d.label);
         }
     }
 }
 
-// A closed polyline in dashes `dash` pixels long, of colours a and b in turn,
-// starting from its first point.
-void dashed_loop(ImDrawList* dl,
+// A polyline (closed: back to its first point) in dashes `dash` pixels long,
+// of colours a and b in turn, starting from its first point.
+void dashed_line(ImDrawList* dl,
                  const ImVec2* pts,
                  int n,
+                 bool closed,
                  float dash,
                  ImU32 a,
                  ImU32 b,
@@ -597,7 +643,7 @@ void dashed_loop(ImDrawList* dl,
     run.assign(1, pts[0]);
     float left = dash;  // of the current dash
     bool first = true;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < (closed ? n : n - 1); ++i) {
         ImVec2 p = pts[i];
         const ImVec2 q = pts[(i + 1) % n];
         float len = std::sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
@@ -654,6 +700,13 @@ void draw_body(ImDrawList* dl,
     const float y_first = std::floor(min_gy) - 1.0f;
     const float y_last = std::ceil(max_gy) + 1.0f;
 
+    // How much of its opacity terrain at (gx, gy) keeps: all where explored.
+    const Explored* explored = scene.explored.get();
+    const auto seen = [&](float gx, float gy) {
+        return explored == nullptr || look.unexplored >= 1.0f
+                   ? 1.0f
+                   : look.unexplored + (1.0f - look.unexplored) * explored->at(gx, gy);
+    };
     if (look.fill > 0.0f) {
         for (const TerrainRect& r : terrain.fill_at(fill_level(x.zoom))) {
             const float x0 = static_cast<float>(r.x);
@@ -665,41 +718,87 @@ void draw_body(ImDrawList* dl,
             }
             // Brighter further from walls.
             const float k = static_cast<float>((std::min)(42 + static_cast<int>(r.n) * 8, 160)) / 160.0f;
+            const float a = look.fill * seen((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
             dl->AddQuadFilled(x.to_screen(x0, y1), x.to_screen(x1, y1), x.to_screen(x1, y0),
-                              x.to_screen(x0, y0), with_alpha(scaled(look.fill_rgb, k), look.fill));
+                              x.to_screen(x0, y0), with_alpha(scaled(look.fill_rgb, k), a));
         }
     }
     if (look.outline > 0.0f) {
-        // The loops in view (not too small to see), on screen.
+        // The loops in view (not too small to see) as runs of segments that
+        // keep the same part of their opacity (in steps of kSeenSteps), on
+        // screen.
+        constexpr float kSeenSteps = 8.0f;
+        struct Run {
+            std::size_t at;  // into pts
+            int n;
+            bool closed;  // a whole loop
+            float seen;
+        };
         std::vector<ImVec2> pts;
-        std::vector<std::pair<std::size_t, int>> loops;
+        std::vector<Run> runs;
+        std::vector<float> step;  // of each segment of a loop
         for (const Contour& c : terrain.wall_loops()) {
             if (c.x1 < x_first || c.x0 > x_last || c.y1 < y_first || c.y0 > y_last ||
                 (std::max)(c.x1 - c.x0, c.y1 - c.y0) * x.zoom < 2.0f) {
                 continue;
             }
-            loops.emplace_back(pts.size(), static_cast<int>(c.pts.size()));
-            for (const ImVec2& p : c.pts) {
-                pts.push_back(x.to_screen(p.x, p.y));
+            const int n = static_cast<int>(c.pts.size());
+            step.resize(c.pts.size());
+            for (int i = 0; i < n; ++i) {
+                const ImVec2 a = c.pts[static_cast<std::size_t>(i)];
+                const ImVec2 b = c.pts[static_cast<std::size_t>((i + 1) % n)];
+                step[static_cast<std::size_t>(i)] =
+                    std::round(seen((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f) * kSeenSteps) / kSeenSteps;
+            }
+            // Start where a run starts, so none wraps past the end.
+            int first = 0;
+            while (first < n && step[static_cast<std::size_t>(first)] ==
+                                    step[static_cast<std::size_t>((first + n - 1) % n)]) {
+                ++first;
+            }
+            if (first == n) {
+                runs.push_back({pts.size(), n, true, step[0]});
+                for (const ImVec2& p : c.pts) {
+                    pts.push_back(x.to_screen(p.x, p.y));
+                }
+                continue;
+            }
+            for (int done = 0; done < n;) {
+                const int s0 = (first + done) % n;
+                const float v = step[static_cast<std::size_t>(s0)];
+                int len = 1;
+                while (done + len < n && step[static_cast<std::size_t>((s0 + len) % n)] == v) {
+                    ++len;
+                }
+                runs.push_back({pts.size(), len + 1, false, v});
+                for (int k = 0; k <= len; ++k) {
+                    const ImVec2 p = c.pts[static_cast<std::size_t>((s0 + k) % n)];
+                    pts.push_back(x.to_screen(p.x, p.y));
+                }
+                done += len;
             }
         }
+        const ImDrawFlags shut = ImDrawFlags_Closed;
         if (look.halo > 0.0f) {
-            const ImU32 casing = halo_color(look, look.outline);
-            for (const auto& [at, n] : loops) {
-                dl->AddPolyline(&pts[at], n, casing, ImDrawFlags_Closed,
+            for (const Run& r : runs) {
+                dl->AddPolyline(&pts[r.at], r.n, halo_color(look, look.outline * r.seen),
+                                r.closed ? shut : ImDrawFlags_None,
                                 look.outline_width + 2.0f * look.halo_width);
             }
         }
         const float swing = look.pulse * 0.5f *
                             (1.0f - static_cast<float>(std::cos(ImGui::GetTime() * 2.0 * IM_PI / kPulsePeriod)));
-        const ImU32 color = with_alpha(mixed(look.outline_rgb, look.halo_rgb, swing), look.outline);
-        const ImU32 other = with_alpha(look.halo_rgb, look.outline);
-        std::vector<ImVec2> run;
-        for (const auto& [at, n] : loops) {
+        const int rgb = mixed(look.outline_rgb, look.halo_rgb, swing);
+        std::vector<ImVec2> dash;
+        for (const Run& r : runs) {
+            const ImU32 color = with_alpha(rgb, look.outline * r.seen);
             if (look.wall == Wall::Dashed) {
-                dashed_loop(dl, &pts[at], n, look.dash_px, color, other, look.outline_width, run);
+                dashed_line(dl, &pts[r.at], r.n, r.closed, look.dash_px, color,
+                            with_alpha(look.halo_rgb, look.outline * r.seen), look.outline_width,
+                            dash);
             } else {
-                dl->AddPolyline(&pts[at], n, color, ImDrawFlags_Closed, look.outline_width);
+                dl->AddPolyline(&pts[r.at], r.n, color, r.closed ? shut : ImDrawFlags_None,
+                                look.outline_width);
             }
         }
     }
@@ -870,6 +969,10 @@ void settings_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line
         g_opts.looks[l].dash_px = std::clamp(f, 3.0f, 40.0f);
     } else if (sscanf_s(line, "pulse%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
         g_opts.looks[l].pulse = std::clamp(f, 0.0f, 1.0f);
+    } else if (sscanf_s(line, "unexplored%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].unexplored = std::clamp(f, 0.0f, 1.0f);
+    } else if (sscanf_s(line, "last_seen%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].last_seen = std::clamp(f, 0.0f, 1.0f);
     } else if (sscanf_s(line, "border=%d", &i) == 1) {
         g_opts.border = i != 0;
     }
@@ -891,6 +994,7 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
                      "pulse%d=%.2f\n",
                      l, k.halo, l, k.halo_width, l, k.halo_rgb, l, static_cast<int>(k.wall), l,
                      k.dash_px, l, k.pulse);
+        buf->appendf("unexplored%d=%.2f\nlast_seen%d=%.2f\n", l, k.unexplored, l, k.last_seen);
     }
     buf->appendf("border=%d\n\n", o.border ? 1 : 0);
 }
@@ -924,6 +1028,15 @@ bool look_options(bool window, std::span<const int> in_use) {
     tooltip("Monsters, POIs, other players and you.");
     dirty |= ImGui::SliderFloat("mark size", &look.mark_size, 0.5f, 3.0f, "%.1fx");
     tooltip("Each kind's own size (the marks view) times this.");
+
+    ImGui::SeparatorText("Memory");
+    dirty |= percent_slider("unexplored", &look.unexplored);
+    tooltip("Walls and ground the minimap has not revealed yet, as a part of their opacity: "
+            "100% draws them as the explored.");
+    dirty |= percent_slider("last seen", &look.last_seen);
+    tooltip("A monster or player the game no longer holds (it is too far), drawn greyed where it "
+            "was last seen at this part of its opacity, fading out over a minute. Exits and "
+            "POIs stay as they are until you come back near and find them gone.");
 
     ImGui::SeparatorText("Contrast");
     dirty |= percent_slider("halo", &look.halo);
@@ -1034,8 +1147,11 @@ void map_options(const Scene& scene) {
     }
     if (scene.walk) {
         ImGui::Spacing();
-        ImGui::TextDisabled("%dx%d cells · %zu marks", scene.walk->width, scene.walk->height,
-                            scene.marks.size());
+        const auto remembered = std::ranges::count_if(
+            scene.marks, [](const Mark& m) { return m.unseen_s > 0.0f; });
+        ImGui::TextDisabled("%dx%d cells · %zu marks, %d remembered%s", scene.walk->width,
+                            scene.walk->height, scene.marks.size(), static_cast<int>(remembered),
+                            scene.explored ? "" : " · explored unreadable");
     }
 }
 

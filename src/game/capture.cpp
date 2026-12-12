@@ -14,6 +14,7 @@
 #include <format>
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -583,6 +584,78 @@ void tile_map(Tally& t, const Found& f) {
     });
 }
 
+// What the minimap has revealed (world.md "Minimap"): InGameState's
+// MinimapVisibility, its grid a tile each, as many as the tile map's; the
+// player's tile explored.
+void explored(Tally& t, const Found& f) {
+    check(t, "explored", [&](Event& e, std::string& why) {
+        if (!need(f.in_game, "the in-game state", why) || !need(f.world, "the world", why) ||
+            !f.has_position) {
+            why = why.empty() ? "needs the player's position" : why;
+            return false;
+        }
+        const uintptr_t vis = read_ptr(f.in_game + o::kInGameMinimapVisibility);
+        const uintptr_t grid = read_ptr(vis + o::kVisibilityGrid);
+        if (!need(vis, "the minimap visibility", why) || !need(grid, "its grid", why)) {
+            return false;
+        }
+        const auto w = read<std::int32_t>(grid + o::kVisibilityGridWidth).value_or(-1);
+        const auto h = read<std::int32_t>(grid + o::kVisibilityGridHeight).value_or(-1);
+        const auto cols = read<std::int32_t>(f.world + o::kWorldTileMap + o::kTileMapCols).value_or(-2);
+        const auto rows = read<std::int32_t>(f.world + o::kWorldTileMap + o::kTileMapRows).value_or(-2);
+        const uintptr_t begin = read_ptr(grid + o::kVisibilityGridValues);
+        const uintptr_t end = read_ptr(grid + o::kVisibilityGridValues + 8);
+        e.add("width", w).add("height", h).add("cols", cols).add("rows", rows);
+        e.add("walkable_revealed",
+              std::uint32_t{read<std::uint8_t>(vis + o::kVisibilityWalkableRevealed).value_or(255)});
+        e.add("fully_revealed",
+              std::uint32_t{read<std::uint8_t>(vis + o::kVisibilityFullyRevealed).value_or(255)});
+        e.add("f08", read<float>(grid + 0x08).value_or(-1.0f));
+        e.add("f0c", read<float>(grid + 0x0C).value_or(-1.0f));
+        const bool sized = w == cols && h == rows && w > 0 && h > 0 && begin != 0 &&
+                           end - begin == static_cast<uintptr_t>(w) * static_cast<uintptr_t>(h) * 4;
+        if (!sized) {
+            why = "the grid is not the tile map's size, or its values not width * height floats";
+            return false;
+        }
+        std::vector<float> v(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+        if (!read_bytes(begin, v.data(), v.size() * sizeof(float))) {
+            why = "its values are unreadable";
+            return false;
+        }
+        int zero = 0, full = 0, part = 0, odd = 0;
+        for (const float x : v) {
+            (x == 0.0f ? zero : x == 1.0f ? full : x > 0.0f && x < 1.0f ? part : odd) += 1;
+        }
+        const int tx = f.grid_x / o::kCellsPerTile;
+        const int ty = f.grid_y / o::kCellsPerTile;
+        const float here = v[static_cast<std::size_t>(ty) * static_cast<std::size_t>(w) +
+                             static_cast<std::size_t>(tx)];
+        // How far explored reaches from the player, along each axis (tiles).
+        std::string reach = "[";
+        for (const auto [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+            int n = 0;
+            for (int x = tx, y = ty; x >= 0 && y >= 0 && x < w && y < h;
+                 x += dx, y += dy, ++n) {
+                if (v[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                      static_cast<std::size_t>(x)] < 1.0f) {
+                    break;
+                }
+            }
+            reach += std::format("{}{}", reach.size() > 1 ? "," : "", n);
+        }
+        e.add("zero", zero).add("one", full).add("between", part).add("odd", odd);
+        e.add("at_player", here).raw("full_reach_tiles", reach + "]");
+        if (odd != 0) {
+            why += "values outside 0..1; ";
+        }
+        if (here != 1.0f) {
+            why += "the player's tile is not explored; ";
+        }
+        return odd == 0 && here == 1.0f;
+    });
+}
+
 void entities(Tally& t, const Found& f) {
     check(t, "entities", [&](Event& e, std::string& why) {
         if (!need(f.world, "the world", why) || !f.has_position) {
@@ -672,6 +745,8 @@ void map_entities(Tally& t, const Found& f) {
                 continue;
             }
             int kinds[std::size(kKinds)] = {};
+            // The farthest of each kind the map marks, from the player (cells).
+            double far_monster = 0.0, far_icon = 0.0, far_chest = 0.0;
             int monsters_hostile_alive = 0, monsters_other = 0;
             std::map<int, int> monster_teams;
             std::string icons = "[";
@@ -679,6 +754,23 @@ void map_entities(Tally& t, const Found& f) {
             for (const auto& [id, go] : nodes) {
                 for (std::size_t k = 0; k < std::size(kKinds); ++k) {
                     kinds[k] += index.find(go, kKinds[k]) != 0 ? 1 : 0;
+                }
+                if (f.has_position) {
+                    const uintptr_t pos = read_ptr(go + o::kObjectPositioned);
+                    const auto gx = read<std::int32_t>(pos + o::kPositionedGrid);
+                    const auto gy = read<std::int32_t>(pos + o::kPositionedGrid + 4);
+                    if (gx && gy) {
+                        const double d = std::hypot(*gx - f.grid_x, *gy - f.grid_y);
+                        if (index.find(go, "Monster") != 0) {
+                            far_monster = (std::max)(far_monster, d);
+                        }
+                        if (index.find(go, "MinimapIcon") != 0) {
+                            far_icon = (std::max)(far_icon, d);
+                        }
+                        if (index.find(go, "Chest") != 0) {
+                            far_chest = (std::max)(far_chest, d);
+                        }
+                    }
                 }
                 if (index.find(go, "Monster") != 0) {
                     const auto team = read<std::uint16_t>(read_ptr(go + o::kObjectPositioned) +
@@ -713,9 +805,11 @@ void map_entities(Tally& t, const Found& f) {
             }
             e.raw(key, std::format("{{\"size\":{},\"with\":{}}},\"monster_teams\":{}}},"
                                    "\"monsters_hostile_alive\":{},\"monsters_other\":{},"
+                                   "\"farthest\":{{\"monster\":{},\"icon\":{},\"chest\":{}}},"
                                    "\"icons\":{},\"icons_listed\":{}]}}",
                                    nodes.size(), counts, teams, monsters_hostile_alive,
-                                   monsters_other, icon_count, icons));
+                                   monsters_other, num(far_monster, 0), num(far_icon, 0),
+                                   num(far_chest, 0), icon_count, icons));
         }
         if (!area_id) {
             why += "the area's Id is unreadable; ";
@@ -801,6 +895,95 @@ void monsters(Tally& t, const Found& f) {
             why += std::format("{} without an ObjectMagicProperties rarity of 0..3; ", bad);
         }
         return bad == 0;
+    });
+}
+
+// `n` bytes at `at` as hex ("" when unreadable).
+std::string hex_bytes(uintptr_t at, std::size_t n) {
+    std::vector<std::uint8_t> b(n);
+    if (at == 0 || !read_bytes(at, b.data(), n)) {
+        return "";
+    }
+    std::string s;
+    for (const std::uint8_t v : b) {
+        s += std::format("{:02x}", v);
+    }
+    return s;
+}
+
+// What is near the player, and what is not a monster but can be targeted or
+// is a chest at any distance, nearest first: each entity's path and components,
+// and the fields that tell what can be interacted with (entities.md "Chest",
+// "Targetable"): a Chest's opened and locked and its descriptor's flags,
+// Targetable's flags (+0x68..+0x77), InteractionAction's (+0x50..+0x53).
+void nearby(Tally& t, const Found& f) {
+    check(t, "nearby", [&](Event& e, std::string& why) {
+        if (!need(f.world, "the world", why) || !f.has_position) {
+            why = why.empty() ? "needs the player's position" : why;
+            return false;
+        }
+        constexpr double kWithin = 40.0;
+        ComponentIndex index;
+        std::vector<std::tuple<double, bool, std::uint32_t, uintptr_t>> near;
+        for (const auto& [at, active] :
+             {std::pair{o::kEntityMapA, true}, std::pair{o::kEntityMapB, false}}) {
+            std::vector<std::pair<std::uint32_t, uintptr_t>> nodes;
+            if (!map_values(f.world + o::kWorldEntityManager + at, 100000, &nodes)) {
+                why = "an entity map is unreadable";
+                return false;
+            }
+            for (const auto& [id, go] : nodes) {
+                const uintptr_t pos = read_ptr(go + o::kObjectPositioned);
+                const auto gx = read<std::int32_t>(pos + o::kPositionedGrid);
+                const auto gy = read<std::int32_t>(pos + o::kPositionedGrid + 4);
+                if (go == f.player || !gx || !gy) {
+                    continue;
+                }
+                const double d = std::hypot(*gx - f.grid_x, *gy - f.grid_y);
+                const bool interactable = index.find(go, "Monster") == 0 &&
+                                          (index.find(go, "Targetable") != 0 ||
+                                           index.find(go, "Chest") != 0);
+                if (d <= kWithin || interactable) {
+                    near.emplace_back(d, active, id, go);
+                }
+            }
+        }
+        std::ranges::sort(near);
+        std::string list = "[";
+        for (std::size_t i = 0; i < near.size() && i < 120; ++i) {
+            const auto& [d, active, id, go] = near[i];
+            std::string names = "[";
+            for (const auto& [n, k] : index.names(go)) {
+                names += std::format("{}{}", names.size() > 1 ? "," : "", json_quoted(n));
+            }
+            std::string extra;
+            if (const uintptr_t c = index.find(go, "Chest"); c != 0) {
+                const uintptr_t desc = read_ptr(c + o::kChestDescriptor);
+                extra += std::format(
+                    ",\"chest\":{{\"opened\":{},\"locked\":{},\"c160\":\"{}\",\"desc20\":\"{}\","
+                    "\"desc48\":\"0x{:x}\"}}",
+                    read<std::uint8_t>(c + o::kChestOpened).value_or(255),
+                    read<std::uint8_t>(c + o::kChestLocked).value_or(255), hex_bytes(c + 0x168, 0x18),
+                    hex_bytes(desc + 0x20, 0x10), read_ptr(desc + 0x48));
+            }
+            if (const uintptr_t c = index.find(go, "Targetable"); c != 0) {
+                extra += std::format(",\"targetable\":\"{}\"", hex_bytes(c + 0x68, 0x10));
+            }
+            if (const uintptr_t c = index.find(go, "InteractionAction"); c != 0) {
+                extra += std::format(",\"interaction\":\"{}\"", hex_bytes(c + 0x50, 4));
+            }
+            if (const uintptr_t c = index.find(go, "MinimapIcon"); c != 0) {
+                extra += std::format(
+                    ",\"icon\":{}",
+                    json_quoted(read_wcstr(read_ptr(read_ptr(c + o::kMinimapIconRow)), 96).value_or("?")));
+            }
+            list += std::format("{}{{\"d\":{},\"active\":{},\"id\":{},\"path\":{},\"components\":{}]{}}}",
+                                i ? "," : "", num(d, 0), active, id, json_quoted(object_path(go)),
+                                names, extra);
+        }
+        e.add("count", static_cast<std::uint64_t>(near.size()));
+        e.raw("entities", list + "]");
+        return true;
     });
 }
 
@@ -995,9 +1178,11 @@ int capture() {
     stats(t, f);
     camera(t, f);
     tile_map(t, f);
+    explored(t, f);
     entities(t, f);
     map_entities(t, f);
     monsters(t, f);
+    nearby(t, f);
     ui(t, f);
     inventories(t, f);
     auto e = events().event("capture");

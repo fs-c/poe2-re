@@ -47,6 +47,21 @@ inline constexpr std::uint32_t kInGameWorldLoading = 0x4F8;  // the next area's,
 inline constexpr std::uint32_t kInGameUiRoot = 0x308;  // valid while the byte at +0x318 is set
 inline constexpr std::uint32_t kInGameUiRootValid = 0x318;
 inline constexpr std::uint32_t kInGameCameraController = 0x328;
+// What the minimap has revealed (world.md "Minimap"): a MinimapVisibility.
+inline constexpr std::uint32_t kInGameMinimapVisibility = 0x5A0;
+
+// ---- MinimapVisibility (world.md "Minimap")
+// ---------------------------------------
+
+// u8 flags: the whole walkable area is revealed (towns), everything is.
+inline constexpr std::uint32_t kVisibilityWalkableRevealed = 0x60;
+inline constexpr std::uint32_t kVisibilityFullyRevealed = 0x61;
+inline constexpr std::uint32_t kVisibilityGrid = 0x2A8;  // VisibilityGrid*
+// VisibilityGrid: i32 width, height (tiles), vector<float> of width * height
+// at +0x10 (x + width * y), 0 unexplored to 1 explored.
+inline constexpr std::uint32_t kVisibilityGridWidth = 0x00;
+inline constexpr std::uint32_t kVisibilityGridHeight = 0x04;
+inline constexpr std::uint32_t kVisibilityGridValues = 0x10;
 
 // ---- Sessions (actions.md, character.md)
 // -------------------------------------
@@ -117,6 +132,19 @@ inline constexpr std::uint32_t kMinimapIconFlag = 0x38;
 // 3 unique (its debug dump, vtable slot 13, prints "Rarity: " and the u32's
 // name).
 inline constexpr std::uint32_t kObjectMagicPropertiesRarity = 0x144;
+// Chest (entities.md "Chest"): its type's ChestDescriptor (the .ot's Chest
+// section), opened, locked (from the descriptor's at construction).
+inline constexpr std::uint32_t kChestDescriptor = 0x160;
+inline constexpr std::uint32_t kChestOpened = 0x168;
+inline constexpr std::uint32_t kChestLocked = 0x169;
+// ChestDescriptor u8 flags: destroyed when opened, opened by damage (both
+// guess: barrels, pots), locked.
+inline constexpr std::uint32_t kChestDescOpeningDestroys = 0x20;
+inline constexpr std::uint32_t kChestDescOpenOnDamage = 0x24;
+inline constexpr std::uint32_t kChestDescLocked = 0x25;
+// Targetable (entities.md "Targetable"): u8, the targeting check rejects the
+// entity when 0 (confirmed: code; 1 live on what can be targeted).
+inline constexpr std::uint32_t kTargetableTargetable = 0x69;
 // Render (world.md): the entity's z (guess: read so, no writer found)
 inline constexpr std::uint32_t kRenderZ = 0x1B0;
 
