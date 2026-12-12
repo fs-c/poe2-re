@@ -1,17 +1,21 @@
 #include "ui/panel.hpp"
 
 #include "build_id.hpp"
+#include "game/game_map.hpp"
 #include "game/image.hpp"
 #include "host/overlay.hpp"
 #include "host/parts.hpp"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <shlobj.h>
 
 #include <ctime>
 #include <filesystem>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace poe2::ui {
 namespace {
@@ -81,6 +85,55 @@ void status_tab(const game::Scene& scene) {
     ImGui::TextWrapped("%s", poe2::overlay::g_events.path().c_str());
 }
 
+// What the game's large map shows of the danger (game/game_map.hpp).
+void map_tab() {
+    auto& options = game::map_options();
+    const auto toggle = [](const char* label, std::atomic<bool>& option, const char* tip) {
+        bool on = option.load();
+        if (ImGui::Checkbox(label, &on)) {
+            option.store(on);
+            ImGui::MarkIniSettingsDirty();
+        }
+        ImGui::SetItemTooltip("%s", tip);
+    };
+    ImGui::SeparatorText("danger on the large map");
+    toggle("attacks under way", options.attacks,
+           "a melee swing's reach towards its aim, or a line to where an attack aims,\n"
+           "filling up until it hits");
+    toggle("ground effects", options.grounds,
+           "hostile burning, chilled, caustic, ... ground, fading out as it ends");
+    toggle("monsters' reach", options.reach, "a faint ring: how far each monster attacks from");
+}
+
+// The map's options in the ini, as [poe2-re][map] with key=0/1 lines.
+void install_map_settings() {
+    ImGuiSettingsHandler h;
+    h.TypeName = "poe2-re";
+    h.TypeHash = ImHashStr("poe2-re");
+    h.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char* name) -> void* {
+        return std::string_view(name) == "map" ? &game::map_options() : nullptr;
+    };
+    h.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+        auto* options = static_cast<game::MapOptions*>(entry);
+        const std::string_view l(line);
+        for (auto [key, option] : {std::pair{std::string_view("attacks="), &options->attacks},
+                                   std::pair{std::string_view("grounds="), &options->grounds},
+                                   std::pair{std::string_view("reach="), &options->reach}}) {
+            if (l.starts_with(key)) {
+                option->store(l.substr(key.size()) != "0");
+            }
+        }
+    };
+    h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
+        const auto& options = game::map_options();
+        out->appendf("[%s][map]\n", handler->TypeName);
+        out->appendf("attacks=%d\n", options.attacks.load() ? 1 : 0);
+        out->appendf("grounds=%d\n", options.grounds.load() ? 1 : 0);
+        out->appendf("reach=%d\n\n", options.reach.load() ? 1 : 0);
+    };
+    ImGui::AddSettingsHandler(&h);
+}
+
 void draw_panel(const game::Scene& scene) {
     ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_FirstUseEver);
@@ -91,6 +144,10 @@ void draw_panel(const game::Scene& scene) {
     if (ImGui::BeginTabBar("tabs")) {
         if (ImGui::BeginTabItem("status")) {
             status_tab(scene);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("map")) {
+            map_tab();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -106,6 +163,7 @@ void draw_panel(const game::Scene& scene) {
 
 void install_settings() {
     static const std::string path = ini_path();
+    install_map_settings();
     ImGui::GetIO().IniFilename = path.empty() ? nullptr : path.c_str();
     auto e = poe2::overlay::host_event("settings", !path.empty());
     e.add("path", path);

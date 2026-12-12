@@ -87,6 +87,7 @@ struct Shape {
     float x = 0.0f;       // world
     float y = 0.0f;
     float opacity = 1.0f;  // less where a monster was last seen
+    float reach = 0.0f;    // a monster's, world units
 };
 struct Icon {
     std::string id;  // MinimapIcons
@@ -96,6 +97,8 @@ struct Icon {
 struct Marks {
     std::vector<Shape> shapes;
     std::vector<Icon> icons;
+    std::vector<GroundEffect> grounds;
+    std::vector<Attack> attacks;
 };
 std::mutex g_marks_mutex;
 std::shared_ptr<const Marks> g_marks;
@@ -279,6 +282,173 @@ void draw_interactable(UiPen& pen, Pt at, float scale) {
     pen.shape(at, circle(r - 0.4f * scale), 0, 1.6f * scale, kInteractable);
 }
 
+// ---- Danger ------------------------------------------------------------------
+
+// Ground effects by kind: cold, fire, chaos, lightning, other.
+constexpr std::array<std::uint32_t, 5> kGround = {
+    0xFF7FC8FF, 0xFFFF7A2E, 0xFF5FD35A, 0xFFF2E85A, 0xFFE0506A};
+constexpr float kGroundFill = 0.22f;   // opacity
+constexpr float kGroundFade = 1.0f;    // seconds: it fades out over its last
+// An attack under way: amber as it starts, red as it hits.
+constexpr std::uint32_t kAttackStart = 0xFFFFB02E;
+constexpr std::uint32_t kAttackHit = 0xFFFF2A1E;
+constexpr std::uint32_t kReach = 0x59FFFFFF;  // a faint white ring
+constexpr int kArcPoints = 28;  // within the pen's 32
+constexpr float kTwoPi = 6.2831853f;
+
+std::uint32_t mix(std::uint32_t a, std::uint32_t b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    const auto ch = [&](int shift) {
+        const float x = static_cast<float>((a >> shift) & 0xFF);
+        const float y = static_cast<float>((b >> shift) & 0xFF);
+        return static_cast<std::uint32_t>(x + (y - x) * t) << shift;
+    };
+    return ch(24) | ch(16) | ch(8) | ch(0);
+}
+
+// Shapes on the ground, in world units, projected as the map shows them:
+// every point at the height `h` of where the shape stands.
+struct Ground2Map {
+    const Projection& proj;
+    float h;
+    Pt at;  // the anchor's pixel; points are relative to it
+
+    Ground2Map(const Projection& p, float wx, float wy, float height)
+        : proj(p), h(height), at(p.pixel(wx, wy, height)) {}
+    [[nodiscard]] Pt operator()(float wx, float wy) const {
+        const Pt q = proj.pixel(wx, wy, h);
+        return {q.x - at.x, q.y - at.y};
+    }
+};
+
+// A full circle of world radius r about (cx, cy).
+std::vector<Pt> world_circle(const Ground2Map& g, float cx, float cy, float r) {
+    std::vector<Pt> p(kArcPoints);
+    for (int i = 0; i < kArcPoints; ++i) {
+        const float a = kTwoPi * static_cast<float>(i) / kArcPoints;
+        p[static_cast<std::size_t>(i)] = g(cx + r * std::cos(a), cy + r * std::sin(a));
+    }
+    return p;
+}
+
+// A sector (apex at (cx, cy), radius r, `angle` wide about `dir` radians),
+// as one or two convex pieces (each at most half a turn).
+std::vector<std::vector<Pt>> world_sector(const Ground2Map& g, float cx, float cy, float r,
+                                          float dir, float angle) {
+    const int pieces = angle > kTwoPi / 2.0f ? 2 : 1;
+    std::vector<std::vector<Pt>> out;
+    for (int k = 0; k < pieces; ++k) {
+        const float a0 = dir - angle / 2.0f + angle * static_cast<float>(k) / pieces;
+        const float span = angle / pieces;
+        const int n = kArcPoints - 2;
+        std::vector<Pt> p;
+        p.push_back(g(cx, cy));
+        for (int i = 0; i <= n; ++i) {
+            const float a = a0 + span * static_cast<float>(i) / n;
+            p.push_back(g(cx + r * std::cos(a), cy + r * std::sin(a)));
+        }
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+void draw_ground(UiPen& pen, const Projection& proj, const GroundEffect& ge, float h, double now,
+                 float scale) {
+    const float cx = ge.x * o::kWorldPerGrid;
+    const float cy = ge.y * o::kWorldPerGrid;
+    const float r = ge.radius * o::kWorldPerGrid;
+    const float left = static_cast<float>(ge.ends_at - now);
+    const float k = std::clamp(left / kGroundFade, 0.0f, 1.0f);
+    if (k <= 0.0f || r <= 0.0f) {
+        return;
+    }
+    const std::uint32_t colour = kGround[static_cast<std::size_t>(ge.kind)];
+    const Ground2Map g(proj, cx, cy, h);
+    const auto outer = world_circle(g, cx, cy, r);
+    if (ge.inner <= 0.0f) {
+        pen.shape(g.at, outer, with_opacity(colour, kGroundFill * k), 1.2f * scale,
+                  with_opacity(colour, 0.8f * k));
+        return;
+    }
+    // A ring: its band as quads, and both edges.
+    const auto inner = world_circle(g, cx, cy, ge.inner * o::kWorldPerGrid);
+    for (std::size_t i = 0; i < outer.size(); ++i) {
+        const std::size_t j = (i + 1) % outer.size();
+        const std::array<Pt, 4> quad = {outer[i], outer[j], inner[j], inner[i]};
+        pen.shape(g.at, quad, with_opacity(colour, kGroundFill * k), 0.0f, 0);
+    }
+    pen.shape(g.at, outer, 0, 1.2f * scale, with_opacity(colour, 0.8f * k));
+    pen.shape(g.at, inner, 0, 1.2f * scale, with_opacity(colour, 0.8f * k));
+}
+
+// A melee damage pattern from the monster at (cx, cy) towards `dir`
+// (radians), its length times `grow`: the convex pieces to draw; none for
+// the shapes not drawn (hourglass, crescent).
+std::vector<std::vector<Pt>> pattern_pieces(const Ground2Map& g, const Pattern& p, float cx,
+                                            float cy, float dir, float grow) {
+    const float len = p.length * grow;
+    switch (p.shape) {
+        case PatternShape::Rectangle: {
+            const float ux = std::cos(dir), uy = std::sin(dir);
+            const float w = p.width / 2.0f;
+            return {{g(cx - uy * w, cy + ux * w), g(cx + ux * len - uy * w, cy + uy * len + ux * w),
+                     g(cx + ux * len + uy * w, cy + uy * len - ux * w), g(cx + uy * w, cy - ux * w)}};
+        }
+        case PatternShape::Cone:
+            return world_sector(g, cx, cy, len, dir, p.angle);
+        case PatternShape::Circle:
+            if (p.angle <= 0.0f || p.angle >= kTwoPi - 1e-3f) {
+                return {world_circle(g, cx, cy, len)};
+            }
+            return world_sector(g, cx, cy, len, dir, p.angle);
+        default:
+            return {};
+    }
+}
+
+void draw_attack(UiPen& pen, const Projection& proj, const Attack& a, float h, double now,
+                 float scale) {
+    const float left = static_cast<float>(a.hit_at - now);
+    if (left <= 0.0f || a.wind_up <= 0.0f) {
+        return;
+    }
+    const float progress = std::clamp(1.0f - left / a.wind_up, 0.0f, 1.0f);
+    const std::uint32_t colour = mix(kAttackStart, kAttackHit, progress);
+    const float cx = a.x * o::kWorldPerGrid;
+    const float cy = a.y * o::kWorldPerGrid;
+    const float ax = a.aim_x * o::kWorldPerGrid;
+    const float ay = a.aim_y * o::kWorldPerGrid;
+    const Ground2Map g(proj, cx, cy, h);
+    if (a.melee) {
+        const float dir = std::atan2(ay - cy, ax - cx);
+        const auto whole = pattern_pieces(g, a.pattern, cx, cy, dir, 1.0f);
+        if (!whole.empty()) {
+            for (const auto& piece : whole) {
+                pen.shape(g.at, piece, with_opacity(colour, 0.14f), 1.2f * scale,
+                          with_opacity(colour, 0.75f));
+            }
+            for (const auto& piece : pattern_pieces(g, a.pattern, cx, cy, dir, progress)) {
+                pen.shape(g.at, piece, with_opacity(colour, 0.35f), 0.0f, 0);
+            }
+            return;
+        }
+    }
+    // A line to where it aims, and there a marker filling up.
+    const Pt to = g(ax, ay);
+    const float dx = to.x, dy = to.y;
+    const float len = std::max(std::hypot(dx, dy), 1e-3f);
+    const float nx = -dy / len * 0.9f * scale, ny = dx / len * 0.9f * scale;
+    const std::array<Pt, 4> line = {Pt{nx, ny}, Pt{dx + nx, dy + ny}, Pt{dx - nx, dy - ny},
+                                    Pt{-nx, -ny}};
+    pen.shape(g.at, line, with_opacity(colour, 0.6f), 0.0f, 0);
+    const Pt aim = {g.at.x + to.x, g.at.y + to.y};
+    const float r = 7.0f * scale;
+    pen.shape(aim, circle(r), with_opacity(colour, 0.15f), 1.6f * scale, colour);
+    if (progress > 0.05f) {
+        pen.shape(aim, circle(r * progress), with_opacity(colour, 0.85f), 0.0f, 0);
+    }
+}
+
 // The large map's and the corner's MapViews, 0 each when unreadable.
 std::array<uintptr_t, 2> map_views() {
     const Roots r = read_roots();
@@ -360,6 +530,11 @@ const MapSites* map_sites(std::string* why) {
     return &*found;
 }
 
+MapOptions& map_options() {
+    static MapOptions options;
+    return options;
+}
+
 void publish_map_marks(const Scene& scene) {
     auto marks = std::make_shared<Marks>();
     if (scene.ok) {
@@ -383,6 +558,7 @@ void publish_map_marks(const Scene& scene) {
             s.asleep = m.kind == MarkKind::Monster && !m.active;
             s.x = x;
             s.y = y;
+            s.reach = m.reach * o::kWorldPerGrid;
             if (m.moves && m.unseen_s > 0.0f) {
                 s.opacity = kLastSeenOpacity * (1.0f - m.unseen_s / kLastSeenFor);
             }
@@ -392,6 +568,8 @@ void publish_map_marks(const Scene& scene) {
         std::ranges::stable_sort(marks->shapes, [](const Shape& a, const Shape& b) {
             return std::pair{a.kind, a.rarity} < std::pair{b.kind, b.rarity};
         });
+        marks->grounds = scene.grounds;
+        marks->attacks = scene.attacks;
     }
     const std::lock_guard lock(g_marks_mutex);
     g_marks = std::move(marks);
@@ -599,6 +777,33 @@ void GameMap::after_draw(uintptr_t map_view) {
     if (!pen.open(*ui_)) {
         return;
     }
+    const MapOptions& options = map_options();
+    const double now = scene_clock();
+    const auto on_screen = [&](Pt at, float r) {
+        return at.x > -r && at.y > -r && at.x < proj.vw + r && at.y < proj.vh + r;
+    };
+    if (options.grounds.load()) {
+        for (const GroundEffect& ge : marks->grounds) {
+            const float x = ge.x * o::kWorldPerGrid, y = ge.y * o::kWorldPerGrid;
+            const float h = height(x, y);
+            if (on_screen(proj.pixel(x, y, h), proj.vh)) {
+                draw_ground(pen, proj, ge, h, now, scale);
+            }
+        }
+    }
+    if (options.reach.load()) {
+        for (const Shape& m : marks->shapes) {
+            if (m.kind != Shape::Kind::Monster || m.reach <= 0.0f || m.opacity < 1.0f) {
+                continue;
+            }
+            const float h = height(m.x, m.y);
+            if (!on_screen(proj.pixel(m.x, m.y, h), proj.vh)) {
+                continue;
+            }
+            const Ground2Map g(proj, m.x, m.y, h);
+            pen.shape(g.at, world_circle(g, m.x, m.y, m.reach), 0, 1.0f * scale, kReach);
+        }
+    }
     for (const Shape& m : marks->shapes) {
         if (m.opacity <= 0.0f) {
             continue;
@@ -620,6 +825,15 @@ void GameMap::after_draw(uintptr_t map_view) {
             case Shape::Kind::Interactable:
                 draw_interactable(pen, at, scale);
                 break;
+        }
+    }
+    if (options.attacks.load()) {
+        for (const Attack& a : marks->attacks) {
+            const float x = a.x * o::kWorldPerGrid, y = a.y * o::kWorldPerGrid;
+            const float h = height(x, y);
+            if (on_screen(proj.pixel(x, y, h), proj.vh)) {
+                draw_attack(pen, proj, a, h, now, scale);
+            }
         }
     }
     pen.close();

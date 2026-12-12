@@ -21,6 +21,12 @@
 //   monsters by rarity, drawn with the game's UI renderer where the map
 //   shows their world position (the projection of its labels, at the
 //   terrain's height there).
+// - Danger, on the large map, each shown as the options say: hostile ground
+//   effects (a circle or a ring of their kind's colour, fading out over their
+//   last second), hostile monsters' attacks under way (a melee swing's
+//   damage pattern laid out towards its aim, filling up until it hits; any
+//   other attack a line to where it aims and a marker filling up until it
+//   hits), and the monsters' reach (a faint ring).
 // - Zoom: each map's zoom (MapView+0x394, read by its GPU draw when the
 //   command list runs) is the game's times a factor of ours, set before the
 //   map draws; Ctrl+wheel changes the factor of the map last drawn. The
@@ -53,6 +59,14 @@ struct MapSites {
 // Found once (patterns, MapView's vtable when the game is the offsets'
 // build); null with `why` when one is not.
 [[nodiscard]] const MapSites* map_sites(std::string* why);
+
+// What the large map shows of the danger (the panel's "map" tab sets them).
+struct MapOptions {
+    std::atomic<bool> attacks{true};
+    std::atomic<bool> grounds{true};
+    std::atomic<bool> reach{false};
+};
+[[nodiscard]] MapOptions& map_options();
 
 // From the Present thread, once a frame: the marks to show from now on.
 void publish_map_marks(const Scene& scene);

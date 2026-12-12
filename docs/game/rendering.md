@@ -219,6 +219,26 @@ What the overlay does with the above, each **live [0x6b1d2c23]**:
   1244 rows. The area's points of interest are at MapView+0x428 (24-byte
   entries, +8 an object: world +0x30, icon {row, resource} +0x40), added
   with ignore-visibility set.
+- **Danger** (docs/game/monsters.md; the panel's "map" tab turns each on or
+  off, saved in the ini as `[poe2-re][map]`), on the large map, its shapes
+  laid on the ground (each point through the projection above at the
+  height of where the shape stands, so circles show as the map's ellipses):
+  - hostile ground effects that are a circle or a ring (the shapes seen
+    live; another is logged as `ground_effect` ok false and not drawn), at
+    `GroundEffect::scaled_size` of their radius, coloured by their type Id
+    (cold, fire, chaos, lightning; another kind logged and drawn in red),
+    fading out over their last second;
+  - hostile monsters' attacks under way, read every frame within 120 cells:
+    a melee swing's first damage pattern (cone, rectangle, circle or sector;
+    hourglass and crescent not drawn) from the monster towards its aim,
+    filling outwards until the hit; any other attack a line to its aim and
+    a marker there filling up until the hit; amber as it starts, red as it
+    lands;
+  - the monsters' reach (off by default): a faint ring of their variety's
+    maximum attack distance plus their size.
+  Not validated on screen yet: the melee patterns' size and orientation
+  (their width, length and angle read as world units and radians, laid out
+  without their offsets and rotation).
 - **Zoom**: only `maybe_..::MapView::set_zoom` 0x1a199c0 writes +0x394, at
   creation (0.5) and from the layout's `map_properties` (`set_property`,
   vslot 10); `MapView::draw` and `render_gpu` read it, the latter as command

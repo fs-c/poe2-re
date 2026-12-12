@@ -169,6 +169,10 @@ inline constexpr std::uint32_t kSkillManagerSkills = 0x148;
 
 // A GroundEffect component (monsters.md "Ground effects"): +0x58 GroundEffects
 // row (+0 its GroundEffectTypes row, Id first); the shape in grid cells.
+// Two radius growths, {i32 rate, i32 percent, f32 duration, f32 elapsed}
+// each (GroundEffect::growth_factor 0x20c70b0, scaled_size 0x20cce50).
+inline constexpr std::uint32_t kGroundEffectGrowth = 0x28;
+inline constexpr std::uint32_t kGroundEffectGrowth2 = 0x38;
 inline constexpr std::uint32_t kGroundEffectRow = 0x58;
 inline constexpr std::uint32_t kGroundEffectRadius = 0x68;  // i32
 inline constexpr std::uint32_t kGroundEffectInner = 0x6C;   // i32
@@ -263,6 +267,9 @@ inline constexpr std::uint32_t kGeometryCloneTarget = 0x57C;   // origin, vector
 // the AnimationController; its main track is a CurrentAnimation.
 inline constexpr std::uint32_t kAnimatedObject = 0x438;
 inline constexpr std::uint32_t kAnimationControllerSpeed = 0x178;  // f32, global
+// u8: when set and the global speed is not 0, the global speed counts as 1
+// (maybe_Actions::GeometryAttackBase::get_animation_speed 0x1c2af60).
+inline constexpr std::uint32_t kAnimationControllerGlobalAsOne = 0x1D4;
 inline constexpr std::uint32_t kAnimationControllerTrack = 0x180;  // CurrentAnimation
 inline constexpr std::uint32_t kTrackMeta = 0x00;      // AnimationMetadata*
 inline constexpr std::uint32_t kTrackIndex = 0x10;     // i32, -1 none
