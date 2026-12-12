@@ -10,12 +10,15 @@
 #include "imgui.h"
 
 #include <string>
+#include <span>
 #include <string_view>
+#include <vector>
 
 namespace poe2::ui {
 
 // Saved by index in the ini: new shapes go at the end.
-enum class Shape : int { Dot, Ring, RingDot, Square, Diamond, Triangle, Cross, Plus, Star, Chest };
+enum class Shape : int { Dot, Ring, RingDot, Square, Diamond, Triangle, Cross, Plus, Star, Chest, Person,
+                        Speech };
 
 struct MarkStyle {
     bool show = true;
@@ -38,7 +41,11 @@ float shape_extent(Shape shape, float r);
 // The styles in ImGui's ini; once, before the first frame.
 void marks_install_settings();
 
-// The map tab's marks view: every kind seen, those in the area first.
-void marks_options(const game::Scene& scene);
+// Appends each kind's colour to *out.
+void marks_colors(std::vector<int>* out);
+
+// The map tab's marks view: every kind seen, those in the area first; the
+// colour pickers offer `in_use`.
+void marks_options(const game::Scene& scene, std::span<const int> in_use);
 
 }  // namespace poe2::ui

@@ -894,7 +894,7 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
 }
 
 // The current layout's look and contrast; true when it changed.
-bool look_options(bool window) {
+bool look_options(bool window, std::span<const int> in_use) {
     bool dirty = false;
     ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
     Look& look = g_opts.look();
@@ -913,10 +913,10 @@ bool look_options(bool window) {
     dirty |= percent_slider("ground", &look.fill);
     tooltip("Walkable ground, brighter further from walls. 0 leaves it out.");
     ImGui::SameLine();
-    dirty |= color_edit("ground colour", &look.fill_rgb);
+    dirty |= color_edit("ground colour", &look.fill_rgb, in_use);
     dirty |= percent_slider("walls", &look.outline);
     ImGui::SameLine();
-    dirty |= color_edit("wall colour", &look.outline_rgb);
+    dirty |= color_edit("wall colour", &look.outline_rgb, in_use);
     dirty |= ImGui::SliderFloat("wall width", &look.outline_width, 1.0f, 4.0f, "%.1f px");
     dirty |= percent_slider("marks", &look.marks);
     tooltip("Monsters, POIs, other players and you.");
@@ -928,7 +928,7 @@ bool look_options(bool window) {
     tooltip("A casing under walls, marks, labels and you, so they stand out of whatever the "
             "game draws beneath. 0 leaves it out.");
     ImGui::SameLine();
-    dirty |= color_edit("halo colour", &look.halo_rgb);
+    dirty |= color_edit("halo colour", &look.halo_rgb, in_use);
     dirty |= ImGui::SliderFloat("halo width", &look.halo_width, 0.5f, 4.0f, "%.1f px");
     int wall = static_cast<int>(look.wall);
     if (ImGui::Combo("walls as", &wall, "solid lines\0two-tone dashes\0")) {
@@ -1003,13 +1003,26 @@ void map_options(const Scene& scene) {
     ImGui::Checkbox("follow the player", &nav.follow);
     tooltip("Panning stops following; Ctrl+double-click on the map follows again.");
 
+    // Every colour set, each once, for the pickers to offer.
+    std::vector<int> set;
+    for (const Look& k : g_opts.looks) {
+        set.insert(set.end(), {k.fill_rgb, k.outline_rgb, k.halo_rgb});
+    }
+    marks_colors(&set);
+    std::vector<int> in_use;
+    for (const int rgb : set) {
+        if (std::ranges::find(in_use, rgb) == in_use.end()) {
+            in_use.push_back(rgb);
+        }
+    }
+
     if (ImGui::BeginTabBar("map views")) {
         if (ImGui::BeginTabItem("look")) {
-            dirty |= look_options(window);
+            dirty |= look_options(window, in_use);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("marks")) {
-            marks_options(scene);
+            marks_options(scene, in_use);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

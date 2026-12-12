@@ -17,8 +17,8 @@ using game::Mark;
 using game::MarkKind;
 
 constexpr const char* kShapeNames =
-    "dot\0ring\0ring and dot\0square\0diamond\0triangle\0cross\0plus\0star\0chest\0";
-constexpr int kShapes = 10;
+    "dot\0ring\0ring and dot\0square\0diamond\0triangle\0cross\0plus\0star\0chest\0person\0speech bubble\0";
+constexpr int kShapes = 12;
 constexpr int kMarkKinds = 4;
 
 // A kind of mark: what it was first seen as (for its defaults) and its style.
@@ -58,6 +58,7 @@ MarkStyle default_style(MarkKind kind, bool active, std::string_view key) {
             s.size = 0.8f;
             return s;
         case MarkKind::OtherPlayer:
+            s.shape = Shape::Person;
             s.rgb = 0x5ADC78;
             return s;
         case MarkKind::Exit:
@@ -74,6 +75,10 @@ MarkStyle default_style(MarkKind kind, bool active, std::string_view key) {
         s.rgb = 0x6EC8FA;
     } else if (key == "Checkpoint") {
         s.rgb = 0x96AAFF;
+    } else if (key == "NPC") {
+        s.shape = Shape::Speech;
+        s.rgb = 0xE6C8FF;
+        s.label = false;
     } else if (key == "Strongbox") {
         s.shape = Shape::Chest;
         s.rgb = 0xFF9A3C;
@@ -142,7 +147,7 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
 // ---- The marks view ---------------------------------------------------------------
 
 // One kind's row; true when it changed.
-bool kind_row(const std::string& key, Kind& k, int here) {
+bool kind_row(const std::string& key, Kind& k, int here, std::span<const int> in_use) {
     MarkStyle& s = k.style;
     bool dirty = false;
     ImGui::PushID(key.c_str());
@@ -183,7 +188,7 @@ bool kind_row(const std::string& key, Kind& k, int here) {
     }
 
     ImGui::TableNextColumn();
-    dirty |= color_edit("colour", &s.rgb);
+    dirty |= color_edit("colour", &s.rgb, in_use);
 
     ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.5f);
@@ -252,6 +257,36 @@ void draw_chest(ImDrawList* dl, ImVec2 p, float r, float grow, ImU32 color) {
     dl->AddRectFilled(ImVec2(p.x - lock, seam - lock), ImVec2(p.x + lock, seam + lock * 1.4f), dark);
 }
 
+// A person: a head over rounded shoulders, a gap between them (filled in the
+// halo).
+void draw_person(ImDrawList* dl, ImVec2 p, float r, float grow, ImU32 color) {
+    dl->AddCircleFilled(ImVec2(p.x, p.y - r * 0.6f), r * 0.55f + grow, color, 12);
+    const float hw = r * 1.05f + grow;
+    dl->AddRectFilled(ImVec2(p.x - hw, p.y + r * 0.1f - grow), ImVec2(p.x + hw, p.y + r * 1.1f + grow),
+                      color, r * 0.7f + grow, ImDrawFlags_RoundCornersTop);
+}
+
+// A speech bubble: a rounded box with a tail down to the left and three dots
+// in a darker shade (left out of the halo and when too small to see).
+void draw_speech(ImDrawList* dl, ImVec2 p, float r, float grow, ImU32 color) {
+    const float hw = r * 1.35f + grow;
+    const float top = p.y - r * 1.0f - grow;
+    const float bottom = p.y + r * 0.55f;
+    dl->AddRectFilled(ImVec2(p.x - hw, top), ImVec2(p.x + hw, bottom + grow), color, r * 0.5f + grow);
+    dl->AddTriangleFilled(ImVec2(p.x - r * 0.8f - grow, bottom - 0.5f),
+                          ImVec2(p.x - r * 0.05f + grow, bottom - 0.5f),
+                          ImVec2(p.x - r * 0.95f - grow, p.y + r * 1.25f + grow * 1.4f), color);
+    if (grow > 0.0f || r < 2.5f) {
+        return;
+    }
+    const ImU32 dark = darker(color, 0.4f);
+    const float y = (top + bottom) * 0.5f;
+    const float dot = (std::max)(0.8f, r * 0.2f);
+    for (int i = -1; i <= 1; ++i) {
+        dl->AddCircleFilled(ImVec2(p.x + static_cast<float>(i) * r * 0.65f, y), dot, dark, 6);
+    }
+}
+
 }  // namespace
 
 void draw_shape(ImDrawList* dl, Shape shape, ImVec2 p, float r, float grow, ImU32 color) {
@@ -314,6 +349,12 @@ void draw_shape(ImDrawList* dl, Shape shape, ImVec2 p, float r, float grow, ImU3
         case Shape::Chest:
             draw_chest(dl, p, r, grow, color);
             break;
+        case Shape::Person:
+            draw_person(dl, p, r, grow, color);
+            break;
+        case Shape::Speech:
+            draw_speech(dl, p, r, grow, color);
+            break;
     }
 }
 
@@ -325,7 +366,10 @@ float shape_extent(Shape shape, float r) {
         case Shape::Plus:
             return r * 1.3f;
         case Shape::Chest:
+        case Shape::Speech:
             return r * 1.35f;
+        case Shape::Person:
+            return r * 1.05f;
         case Shape::Triangle:
         case Shape::Star:
             return r * 1.6f;
@@ -348,7 +392,13 @@ void marks_install_settings() {
     ImGui::AddSettingsHandler(&h);
 }
 
-void marks_options(const game::Scene& scene) {
+void marks_colors(std::vector<int>* out) {
+    for (const auto& [key, k] : g_kinds) {
+        out->push_back(k.style.rgb);
+    }
+}
+
+void marks_options(const game::Scene& scene, std::span<const int> in_use) {
     // How many of each kind are in the area; every one of them known.
     std::map<const Kind*, int> here;
     for (const Mark& m : scene.marks) {
@@ -389,7 +439,7 @@ void marks_options(const game::Scene& scene) {
             if (g_here_only && n == 0) {
                 continue;
             }
-            dirty |= kind_row(*key, *k, n);
+            dirty |= kind_row(*key, *k, n, in_use);
         }
         ImGui::EndTable();
     }
