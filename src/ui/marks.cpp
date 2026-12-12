@@ -15,10 +15,20 @@ namespace {
 
 using game::Mark;
 using game::MarkKind;
+using game::Rarity;
+
+// A monster's kind, by its rarity, awake and asleep.
+constexpr std::string_view kMonsterKeys[4][2] = {
+    {"monster", "monster asleep"},
+    {"magic monster", "magic monster asleep"},
+    {"rare monster", "rare monster asleep"},
+    {"unique monster", "unique monster asleep"},
+};
 
 constexpr const char* kShapeNames =
-    "dot\0ring\0ring and dot\0square\0diamond\0triangle\0cross\0plus\0star\0chest\0person\0speech bubble\0";
-constexpr int kShapes = 12;
+    "dot\0ring\0ring and dot\0square\0diamond\0triangle\0cross\0plus\0star\0chest\0person\0speech bubble\0"
+    "skull\0";
+constexpr int kShapes = 13;
 constexpr int kMarkKinds = 4;
 
 // A kind of mark: what it was first seen as (for its defaults) and its style.
@@ -34,7 +44,7 @@ bool g_here_only = false;
 std::string_view key_of(const Mark& m) {
     switch (m.kind) {
         case MarkKind::Monster:
-            return m.active ? "monster" : "monster asleep";
+            return kMonsterKeys[static_cast<int>(m.rarity)][m.active ? 0 : 1];
         case MarkKind::OtherPlayer:
             return "player";
         case MarkKind::Exit:
@@ -56,6 +66,18 @@ MarkStyle default_style(MarkKind kind, bool active, std::string_view key) {
             s.shape = active ? Shape::Dot : Shape::Ring;
             s.rgb = 0xEB463C;
             s.size = 0.8f;
+            if (key.starts_with("magic")) {
+                s.rgb = 0x6E8CFF;
+                s.size = 0.9f;
+            } else if (key.starts_with("rare")) {
+                s.rgb = 0xFFD23C;
+                s.size = 1.1f;
+            } else if (key.starts_with("unique")) {
+                // Bosses.
+                s.shape = Shape::Skull;
+                s.rgb = 0xFF8C28;
+                s.size = 1.7f;
+            }
             return s;
         case MarkKind::OtherPlayer:
             s.shape = Shape::Person;
@@ -287,6 +309,25 @@ void draw_speech(ImDrawList* dl, ImVec2 p, float r, float grow, ImU32 color) {
     }
 }
 
+// A skull: a round cranium over a narrower jaw, the eyes and the nose in a
+// darker shade (left out of the halo and when too small to see).
+void draw_skull(ImDrawList* dl, ImVec2 p, float r, float grow, ImU32 color) {
+    const ImVec2 c(p.x, p.y - r * 0.2f);
+    dl->AddCircleFilled(c, r * 1.1f + grow, color, 16);
+    const float jaw = r * 0.6f + grow;
+    dl->AddRectFilled(ImVec2(p.x - jaw, p.y + r * 0.4f), ImVec2(p.x + jaw, p.y + r * 1.25f + grow), color,
+                      r * 0.25f + grow, ImDrawFlags_RoundCornersBottom);
+    if (grow > 0.0f || r < 2.5f) {
+        return;
+    }
+    const ImU32 dark = darker(color, 0.3f);
+    const float eye = r * 0.32f;
+    dl->AddCircleFilled(ImVec2(p.x - r * 0.42f, c.y + r * 0.1f), eye, dark, 8);
+    dl->AddCircleFilled(ImVec2(p.x + r * 0.42f, c.y + r * 0.1f), eye, dark, 8);
+    dl->AddTriangleFilled(ImVec2(p.x, c.y + r * 0.45f), ImVec2(p.x + r * 0.16f, c.y + r * 0.78f),
+                          ImVec2(p.x - r * 0.16f, c.y + r * 0.78f), dark);
+}
+
 }  // namespace
 
 void draw_shape(ImDrawList* dl, Shape shape, ImVec2 p, float r, float grow, ImU32 color) {
@@ -355,6 +396,9 @@ void draw_shape(ImDrawList* dl, Shape shape, ImVec2 p, float r, float grow, ImU3
         case Shape::Speech:
             draw_speech(dl, p, r, grow, color);
             break;
+        case Shape::Skull:
+            draw_skull(dl, p, r, grow, color);
+            break;
     }
 }
 
@@ -370,6 +414,8 @@ float shape_extent(Shape shape, float r) {
             return r * 1.35f;
         case Shape::Person:
             return r * 1.05f;
+        case Shape::Skull:
+            return r * 1.1f;
         case Shape::Triangle:
         case Shape::Star:
             return r * 1.6f;

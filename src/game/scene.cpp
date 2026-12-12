@@ -69,6 +69,7 @@ const Scene& Reader::update(bool want_map) {
         // A new area: its types and entities are new too.
         s.world = r.world;
         index_.clear();
+        logged_no_rarity_ = false;
         s.walk.reset();
         s.marks.clear();
         walk_at_ = marks_at_ = -1e9;
@@ -187,7 +188,24 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
                 if (team_of(entity) == player_team || !life || *life <= 0) {
                     continue;
                 }
+                const auto rarity =
+                    read<std::uint32_t>(index_.find(entity, "ObjectMagicProperties") +
+                                        o::kObjectMagicPropertiesRarity);
+                if (!rarity || *rarity > static_cast<std::uint32_t>(Rarity::Unique)) {
+                    // Every hostile monster has one (the capture's "monsters"
+                    // check): one without is left off the map, and told.
+                    if (!logged_no_rarity_) {
+                        logged_no_rarity_ = true;
+                        auto e = events().event("marks");
+                        e.add("ok", false).add("why", "a monster without a rarity of 0..3");
+                        e.add("path", object_path(entity));
+                        e.add("rarity", static_cast<std::int64_t>(rarity.value_or(~0u)));
+                        events().write(std::move(e));
+                    }
+                    continue;
+                }
                 m.kind = MarkKind::Monster;
+                m.rarity = static_cast<Rarity>(*rarity);
             } else if (index_.find(entity, "Player") != 0) {
                 m.kind = MarkKind::OtherPlayer;
             } else {

@@ -563,6 +563,8 @@ void draw_marks(ImDrawList* dl, const Scene& scene, const Look& look, const Xfor
             drawn.push_back({x.to_screen(m.x, m.y), 3.0f * look.mark_size * s.size, &s, label});
         }
     }
+    // The bigger over the smaller: a boss over its minions.
+    std::ranges::stable_sort(drawn, {}, &Drawn::r);
     // Every halo first, so none covers a mark.
     if (look.halo > 0.0f) {
         const ImU32 ring = halo_color(look, look.marks);

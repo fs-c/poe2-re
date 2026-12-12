@@ -53,12 +53,17 @@ enum class MarkKind : std::uint8_t {
     OtherPlayer,  // a player that is not ours
 };
 
+// A monster's rarity, ObjectMagicProperties' (docs/game/entities.md). Bosses
+// are unique.
+enum class Rarity : std::uint8_t { Normal, Magic, Rare, Unique };
+
 // An entity the map marks, at its grid position.
 struct Mark {
     MarkKind kind = MarkKind::Poi;
     float x = 0.0f;  // grid
     float y = 0.0f;
     bool active = true;  // in the active entity map (awake), else the other
+    Rarity rarity = Rarity::Normal;  // a monster's
     std::string icon;    // the MinimapIcons Id (a POI's or an exit's)
 };
 
@@ -106,6 +111,7 @@ class Reader {
     std::uintptr_t last_action_ = 0;
     std::uint16_t last_skill_ = 0;
     bool logged_refusal_ = false;
+    bool logged_no_rarity_ = false;  // in this area
 };
 
 }  // namespace poe2::game

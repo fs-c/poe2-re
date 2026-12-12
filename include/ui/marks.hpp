@@ -1,8 +1,9 @@
 #pragma once
 
 // How the map draws each kind of mark: shown or not, its icon, colour, size
-// and label. A kind is "monster", "monster asleep", "player" or a MinimapIcons
-// Id (exits and POIs). It takes its defaults the first time it is seen, then
+// and label. A kind is a monster's by rarity ("monster", "magic monster",
+// "rare monster", "unique monster", each also "... asleep"), "player" or a
+// MinimapIcons Id (exits and POIs). It takes its defaults the first time it is seen, then
 // keeps what the map's marks view sets, in ImGui's ini. Present thread,
 // under the ImGui lock.
 
@@ -18,7 +19,7 @@ namespace poe2::ui {
 
 // Saved by index in the ini: new shapes go at the end.
 enum class Shape : int { Dot, Ring, RingDot, Square, Diamond, Triangle, Cross, Plus, Star, Chest, Person,
-                        Speech };
+                        Speech, Skull };
 
 struct MarkStyle {
     bool show = true;

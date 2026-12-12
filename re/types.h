@@ -38,6 +38,7 @@ typedef struct InventoryHolder InventoryHolder;
 typedef struct InventorySet InventorySet;
 typedef struct Life Life;
 typedef struct LifeSpiritEntry LifeSpiritEntry;
+typedef struct ObjectMagicProperties ObjectMagicProperties;
 typedef struct Packet Packet;
 typedef struct Pathfinding Pathfinding;
 typedef struct Player Player;
@@ -386,6 +387,12 @@ struct Positioned {
     char     _pad458[0x5C];
     float    world_x;           // 0x4B4
     float    world_y;           // 0x4B8
+};
+struct ObjectMagicProperties {     // Game::Components::ObjectMagicProperties
+    void *vtable;                     // 0x000
+    void *owner;                      // 0x008  GameObject*
+    uint8_t _010[0x144 - 0x10];
+    uint32_t rarity;                  // 0x144  0 normal, 1 magic, 2 rare, 3 unique (bosses)
 };
 struct Pathfinding {
     char     _pad000[0x540];

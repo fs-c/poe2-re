@@ -727,6 +727,83 @@ void map_entities(Tally& t, const Found& f) {
     });
 }
 
+// The hostile, living monsters nearest the player, in both maps: their path,
+// ObjectMagicProperties (vtable, rarity) and whether they have a MinimapIcon.
+// Holds when each has an ObjectMagicProperties whose rarity is 0..3.
+void monsters(Tally& t, const Found& f) {
+    check(t, "monsters", [&](Event& e, std::string& why) {
+        if (!need(f.world, "the world", why) || !need(f.player, "the player", why) ||
+            !f.has_position) {
+            why = why.empty() ? "needs the player's position" : why;
+            return false;
+        }
+        const auto team_of = [](uintptr_t go) {
+            return read<std::uint16_t>(read_ptr(go + o::kObjectPositioned) + o::kPositionedTeam)
+                       .value_or(0) &
+                   0x7FFF;
+        };
+        const int player_team = team_of(f.player);
+        ComponentIndex index;
+        struct Seen {
+            double d;
+            uintptr_t go;
+            bool active;
+        };
+        std::vector<Seen> seen;
+        for (const auto& [at, active] :
+             {std::pair{o::kEntityMapA, true}, std::pair{o::kEntityMapB, false}}) {
+            std::vector<std::pair<std::uint32_t, uintptr_t>> nodes;
+            if (!map_values(f.world + o::kWorldEntityManager + at, 100000, &nodes)) {
+                continue;
+            }
+            for (const auto& [id, go] : nodes) {
+                if (index.find(go, "Monster") == 0 || team_of(go) == player_team) {
+                    continue;
+                }
+                const auto life = read<std::int32_t>(index.find(go, "Life") + o::kLifeLife +
+                                                     o::kPoolCurrent);
+                const uintptr_t pos = read_ptr(go + o::kObjectPositioned);
+                const auto gx = read<std::int32_t>(pos + o::kPositionedGrid);
+                const auto gy = read<std::int32_t>(pos + o::kPositionedGrid + 4);
+                if (!life || *life <= 0 || !gx || !gy) {
+                    continue;
+                }
+                seen.push_back({std::hypot(*gx - f.grid_x, *gy - f.grid_y), go, active});
+            }
+        }
+        std::ranges::sort(seen, {}, &Seen::d);
+        std::map<std::uint32_t, int> rarities;
+        int bad = 0;
+        std::string listed = "[";
+        for (std::size_t i = 0; i < seen.size(); ++i) {
+            const uintptr_t omp = index.find(seen[i].go, "ObjectMagicProperties");
+            const auto rarity = read<std::uint32_t>(omp + o::kObjectMagicPropertiesRarity);
+            const bool good = omp != 0 && rarity && *rarity <= 3;
+            bad += good ? 0 : 1;
+            ++rarities[rarity.value_or(~0u)];
+            if (i < 16) {
+                listed += std::format(
+                    "{}{{\"d\":{},\"active\":{},\"rarity\":{},\"omp_vt\":\"0x{:x}\",\"icon\":{},"
+                    "\"path\":{}}}",
+                    i ? "," : "", num(seen[i].d, 0), seen[i].active,
+                    rarity ? std::to_string(*rarity) : std::string("null"), vt_rva(omp),
+                    index.find(seen[i].go, "MinimapIcon") != 0, json_quoted(object_path(seen[i].go)));
+            }
+        }
+        std::string counts = "{";
+        for (const auto& [r, n] : rarities) {
+            counts += std::format("{}\"{}\":{}", counts.size() > 1 ? "," : "", static_cast<int>(r), n);
+        }
+        e.add("hostile_alive", static_cast<std::uint64_t>(seen.size()));
+        e.raw("by_rarity", counts + "}");
+        e.raw("nearest", listed + "]");
+        if (bad != 0) {
+            why += std::format("{} without an ObjectMagicProperties rarity of 0..3; ", bad);
+        }
+        return bad == 0;
+    });
+}
+
 // {"vt", "visible", "name", "children"} of a control.
 std::string control_json(uintptr_t c) {
     const auto flags = read<std::uint32_t>(c + o::kUiFlags).value_or(0);
@@ -913,6 +990,7 @@ int capture() {
     tile_map(t, f);
     entities(t, f);
     map_entities(t, f);
+    monsters(t, f);
     ui(t, f);
     inventories(t, f);
     auto e = events().event("capture");

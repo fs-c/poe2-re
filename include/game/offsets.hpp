@@ -113,6 +113,10 @@ inline constexpr float kWorldZPerHeight = -7.8125f;
 // from its type (guess: hidden; PoE 1 had it at +0x3C).
 inline constexpr std::uint32_t kMinimapIconRow = 0x20;
 inline constexpr std::uint32_t kMinimapIconFlag = 0x38;
+// ObjectMagicProperties (entities.md): the rarity, 0 normal, 1 magic, 2 rare,
+// 3 unique (its debug dump, vtable slot 13, prints "Rarity: " and the u32's
+// name).
+inline constexpr std::uint32_t kObjectMagicPropertiesRarity = 0x144;
 // Render (world.md): the entity's z (guess: read so, no writer found)
 inline constexpr std::uint32_t kRenderZ = 0x1B0;
 

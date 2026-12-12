@@ -159,7 +159,7 @@ is reached from a creator allocating from pool `X`):
 | WorldItem / ClientWorldItem | 0x3a89620 / 0x39327c8 | | | |
 
 Guessed (`maybe_`): Monster 0x3a83588, Targetable 0x39326a0,
-ObjectMagicProperties 0x3a83d18, Inventories 0x3a82c80, MinimapIcon 0x3a842b0,
+Inventories 0x3a82c80, MinimapIcon 0x3a842b0,
 AreaTransition 0x3a82810 / ClientAreaTransition 0x39272c0, NPC 0x3a83730 /
 ClientNPC 0x3928ca8, Monolith 0x3a84100 / 0x3929ad0, HideoutDoodad 0x3a829f8 /
 0x3928f20, Pointer 0x3a768e8 / 0x39323c0, Projectile 0x3a76cc8 / 0x3932fe8,
@@ -175,6 +175,22 @@ The pattern: the shared class `X` sits at 0x3a6xxxx–0x3a9xxxx; `ClientX`
 (0x392xxxx–0x393xxxx) and `ClientInternalX` (0x3ab/0x3abc) derive from it.
 Their GetName returns the same `X`, so a lookup by name returns whichever
 class the type instantiated.
+
+### ObjectMagicProperties
+
+Vtable `0x3a846c8` (build `0x6b1d2c23`; confirmed: slot 14, GetName, returns
+`"ObjectMagicProperties"`). Slot 13, `ObjectMagicProperties::debug_dump`
+(`0x21f30d0`), prints `Rarity: ` then `rarity_name` (`0x2aae940`) of the u32
+at `+0x144`. `rarity_name` takes 0..3 and builds its names from `Rarity.dat`
+rows 1..4.
+
+| Off | Type | Meaning | How known |
+|---|---|---|---|
+| 0x144 | u32 | rarity: 0 normal, 1 magic, 2 rare, 3 unique | confirmed (debug_dump; live [0x6b1d2c23]: in Tomb of the Consort the act boss `Metadata/Monsters/WifeMonster/WifeMonster` is 3; its summoned spirits and `SkeletalKnightBossMinion` are 0) |
+
+Every hostile monster read so far has one. The capture's `monsters` check
+lists the nearest of them with their rarity. Bosses are unique monsters; not
+every unique monster is a boss.
 
 `get_component_<Name>` thunks (85, `Game::GameObject::get_component_*`) and
 `has_component_<Name>` (`Game::GameObject::has_component_*`, bool, shape 0x4e).
