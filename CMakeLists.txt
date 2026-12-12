@@ -76,7 +76,6 @@ add_library(poe2-inproc SHARED
     src/game/image.cpp
     src/game/memory.cpp
     src/game/pattern.cpp
-    src/game/action_probe.cpp
     src/game/scene.cpp
     src/game/game_map.cpp
     src/game/ui_pen.cpp

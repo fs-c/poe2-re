@@ -91,7 +91,6 @@ const Scene& Reader::read_scene() {
     s.player_x = *wx / o::kWorldPerGrid;
     s.player_y = *wy / o::kWorldPerGrid;
     log_action(r.player);
-    probe_.update(index_, r.world, r.player);
     if (const double t = now_s(); t - marks_at_ >= kMarksEvery) {
         marks_at_ = t;
         read_marks(r.world, r.player);

@@ -3,8 +3,8 @@
 Build `0x6b1d2c23`. All addresses are RVAs (image base `0x140000000`).
 "confirmed" = unambiguous from the code (decompiled, a string, a dump, a
 loader fixup); "guess" = inferred. **confirmed live** says so. Most of this
-was established from code in one pass; `src/game/action_probe.cpp`
-(temporary) logs what settles it live (end of the summary).
+was established from code, then checked live with a temporary probe
+(`src/game/action_probe.cpp`, in commit 3f1f074; "Checked live").
 
 What the auto-player (and the map) needs from here is what a player knows
 by instinct:
@@ -164,12 +164,13 @@ hostile to 1, 128..255 allied with it).
 
 ### Checked live
 
-`src/game/action_probe.cpp` (temporary; in the event log while the overlay
-runs) logs, for hostile monsters within 80 cells: `monster_action` (type,
-skill, target, animation, its events and melee patterns, the game's time
-until contact), `monster_contact` (the animation reached contact),
-`monster_action_end`, `monster_detached` / `_end` (delayed hits), and
-`player_damaged`.
+The probe (`src/game/action_probe.cpp`, removed after commit 3f1f074;
+restore it from there to check again) logged, for hostile monsters within
+80 cells: `monster_action` (type, skill, target, animation, its events and
+melee patterns, the game's time until contact), `monster_contact` (the
+animation reached contact), `monster_action_end`, `monster_detached` /
+`_end` (delayed hits), `monster_seen` (what the monster is),
+`ground_effect` / `_end`, and `player_damaged`.
 
 **confirmed live [0x6b1d2c23]** (Trial of the Sekhemas, monsters level 22):
 
