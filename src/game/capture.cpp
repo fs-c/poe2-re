@@ -766,6 +766,36 @@ void ui(Tally& t, const Found& f) {
                                           o::kTheGameSlotEscape * o::kSharedPtrSize);
         std::uint8_t state_flags[5] = {};
         read_bytes(escape + 0x208, state_flags, sizeof(state_flags));
+        // The UI above the in-game root: its ancestors, and the topmost
+        // root's visible children (a menu that is not under the in-game root).
+        std::string up = "[";
+        uintptr_t top = f.ui_root;
+        for (int depth = 0; depth < 16; ++depth) {
+            const uintptr_t parent = read_ptr(top + o::kUiParent);
+            if (parent == 0 || parent == top) {
+                break;
+            }
+            top = parent;
+            up += (up.size() > 1 ? "," : "") + std::string("{") + control_json(top) + "}";
+        }
+        e.raw("ancestors", up + "]");
+        std::string top_children = "[";
+        const auto tops = ptr_vector(top + o::kUiChildren, 1024);
+        for (std::size_t i = 0; i < tops.size(); ++i) {
+            if (control_visible(tops[i])) {
+                top_children += (top_children.size() > 1 ? "," : "") +
+                                std::format("{{\"i\":{},{}}}", i, control_json(tops[i]));
+            }
+        }
+        e.raw("top_visible_children", top_children + "]");
+        e.add("top_children", std::uint64_t{tops.size()});
+        // TheGame's stack, its copy and its deferred queue, raw.
+        std::uintptr_t tg[10] = {};
+        read_bytes(f.the_game + 0x10, tg, sizeof(tg));
+        e.raw("the_game_raw", std::format("{{\"stack\":[\"0x{:x}\",\"0x{:x}\"],\"copy\":[\"0x{:x}\",\"0x{:x}\"],"
+                                          "\"iterating\":{},\"pending\":{}}}",
+                                          tg[0], tg[1], tg[3], tg[4], tg[6],
+                                          read<std::uint64_t>(f.the_game + 0x140).value_or(0)));
         e.raw("escape_state", std::format("{{\"vt\":\"0x{:x}\",\"bytes_208\":[{},{},{},{},{}]}}",
                                           vt_rva(escape), state_flags[0], state_flags[1],
                                           state_flags[2], state_flags[3], state_flags[4]));
