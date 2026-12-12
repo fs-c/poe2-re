@@ -13,6 +13,10 @@ Passes:
                 resource_new_<T>, resource_get_or_create_<T>,
                 Loaders::<T>::<T> (the loader), dat_get_<T>,
                 dat_get_<T>_loaded
+    action_types
+                per action class registered by name (docs/game/monsters.md):
+                Actions::<Name>::create, ::clone, ::on_skill_added,
+                ::vftable
 
 From the IDA MCP (execute_python):
 
@@ -106,7 +110,8 @@ class _Namer:
         self.conflicts = []
 
     def name(self, ea, name, how):
-        """Names the function at `ea` unless another name of ours is there."""
+        """Names the function (or the global) at `ea` unless another name of
+        ours is there."""
         current = ida_name.get_name(ea)
         if ida_bytes.has_user_name(ida_bytes.get_flags(ea)) and current != name \
                 and not current.startswith(("sub_", "j_sub_")):
@@ -117,9 +122,19 @@ class _Namer:
         if not ida_name.set_name(ea, name, ida_name.SN_NOWARN | ida_name.SN_NOCHECK):
             self.conflicts.append((ea, current, name))
             return
+        comment = "%s\nconfirmed: tools/ida/mechanical.py %s" % (how, self.pass_name)
         func = ida_funcs.get_func(ea)
-        ida_funcs.set_func_cmt(func, "%s\nconfirmed: tools/ida/mechanical.py %s" % (how, self.pass_name), True)
+        if func is not None and func.start_ea == ea:
+            ida_funcs.set_func_cmt(func, comment, True)
+        else:
+            ida_bytes.set_cmt(ea, comment, True)
         self.named.append(ea)
+
+    def report(self, what):
+        print("%s: %s, %d named, %d conflicts" % (self.pass_name, what, len(self.named), len(self.conflicts)))
+        for ea, current, wanted in self.conflicts:
+            print("  conflict: %s is %s, the pass would name it %s" % (
+                symbols._hex(ea - symbols._image_base()), current, wanted))
 
 
 def dat_tables(strings=None):
@@ -177,10 +192,172 @@ def dat_tables(strings=None):
                     n.name(fs[0], "dat_get_%s%s" % (t, kind),
                            "The Data/Balance/%s.dat resource into *out (resource_get_or_create_%s)%s." % (
                                t, t, ", once loaded" if kind else ""))
-    print("dat_tables: %d tables, %d named, %d conflicts" % (len(at), len(n.named), len(n.conflicts)))
-    for ea, current, wanted in n.conflicts:
-        print("  conflict: %s is %s, the pass would name it %s" % (
-            symbols._hex(ea - symbols._image_base()), current, wanted))
+    n.report("%d tables" % len(at))
+    return n
+
+
+def _string_ea(strings, text):
+    eas = [ea for ea, t, _ in strings if t == text]
+    return eas[0] if len(eas) == 1 else None
+
+
+def _register_args(call):
+    """[(name, variant, factory)] registered by the call to
+    register_action_type at `call`: the name (rcx) and the variant (edx), and
+    the factory record's qwords: {index: function} (r8 points at the record
+    on the stack; its qwords are stored from registers loaded with lea just
+    before). None when not read."""
+    insns = []
+    ea = call
+    for _ in range(48):
+        ea = idc.prev_head(ea)
+        # Not past the previous call: the stack slots then are another
+        # registration's.
+        if ea == idc.BADADDR or _func_start(ea) != _func_start(call) \
+                or idc.print_insn_mnem(ea) == "call":
+            break
+        insns.append(ea)
+    insns.reverse()
+    name = variant = record = None
+    regs, stack = {}, {}
+    for ea in insns:
+        mnem = idc.print_insn_mnem(ea)
+        op0 = idc.print_operand(ea, 0)
+        if mnem == "lea" and idc.get_operand_type(ea, 1) == ida_ua.o_mem:
+            target = idc.get_operand_value(ea, 1)
+            if op0 == "rcx":
+                name = target
+            else:
+                regs[op0] = target
+        elif mnem == "lea" and op0 == "r8":
+            record = idc.get_operand_value(ea, 1)
+        elif mnem == "mov" and idc.get_operand_type(ea, 0) == ida_ua.o_displ \
+                and idc.print_operand(ea, 1) in regs:
+            stack[idc.get_operand_value(ea, 0)] = regs[idc.print_operand(ea, 1)]
+        elif op0 == "edx":
+            if mnem == "xor" and idc.print_operand(ea, 1) == "edx":
+                variant = 0
+            elif mnem == "mov" and idc.get_operand_type(ea, 1) == ida_ua.o_imm:
+                variant = idc.get_operand_value(ea, 1)
+    if variant is None or record is None:
+        return None
+    fields = {}
+    for disp, target in stack.items():
+        index = ((disp - record) & 0xFFFFFFFFFFFFFFFF) // 8
+        if (disp - record) % 8 == 0 and index < 5:
+            fields[index] = target
+    names = [name] if name is not None else []
+    if name is None:
+        # A wrapper register_<x>(name, ...) passes on its caller's name: one
+        # registration per caller.
+        for c in idautils.CodeRefsTo(_func_start(call), 0):
+            ea = idc.prev_head(c)
+            for _ in range(4):
+                if idc.print_insn_mnem(ea) == "lea" and idc.print_operand(ea, 0) == "rcx" \
+                        and idc.get_operand_type(ea, 1) == ida_ua.o_mem:
+                    names.append(idc.get_operand_value(ea, 1))
+                    break
+                ea = idc.prev_head(ea)
+            else:
+                return None
+    texts = [idc.get_strlit_contents(s, -1, ida_nalt.STRTYPE_C) for s in names]
+    if not texts or not all(texts):
+        return None
+    return [(t.decode(), variant, fields) for t in texts]
+
+
+def _vtable_stored(start):
+    """The last vtable `start` stores at offset 0 of an object: lea of a
+    .rdata address into a register, then mov [reg], reg."""
+    rdata = ida_segment.get_segm_by_name(".rdata")
+    loaded, found = {}, None
+    for ea in idautils.FuncItems(start):
+        mnem = idc.print_insn_mnem(ea)
+        if mnem == "lea" and idc.get_operand_type(ea, 1) == ida_ua.o_mem:
+            target = idc.get_operand_value(ea, 1)
+            if rdata.start_ea <= target < rdata.end_ea:
+                loaded[idc.print_operand(ea, 0)] = target
+        elif mnem == "mov" and idc.get_operand_type(ea, 0) == ida_ua.o_phrase \
+                and idc.print_operand(ea, 1) in loaded:
+            found = loaded[idc.print_operand(ea, 1)]
+    return found
+
+
+def _action_vtable(create):
+    """The vtable of the action `create` makes: the last one it stores, or,
+    when it constructs out of line, the last one the constructor it calls
+    stores (the first callee that stores one)."""
+    vt = _vtable_stored(create)
+    if vt is not None:
+        return vt
+    for ea in idautils.FuncItems(create):
+        insn = ida_ua.insn_t()
+        if ida_ua.decode_insn(insn, ea) and insn.itype == ida_allins.NN_call \
+                and insn.Op1.type == ida_ua.o_near:
+            vt = _vtable_stored(insn.Op1.addr)
+            if vt is not None:
+                return vt
+    return None
+
+
+def action_types(strings=None):
+    """docs/game/monsters.md, action types: every action class registers by
+    name with Actions::register_action_type(name, variant, factory), the
+    factory being {?, on_skill_added, clone, create, int}. Names per
+    registration: Actions::<Name>::create / clone (with _variant<N> for a
+    variant-only registration), on_skill_added and the vtable when no other
+    registration shares them."""
+    strings = strings if strings is not None else _strings()
+    unrecognised = _string_ea(strings, "Attempt to register unrecognised ActionType: ")
+    n = _Namer("action_types")
+    if unrecognised is None:
+        n.report("no 'unrecognised ActionType' string")
+        return n
+    # The string is formatted by a helper whose only caller is the register
+    # function.
+    helpers = _funcs_referencing(unrecognised)
+    registers = set().union(*(_callers(h) for h in helpers)) if len(helpers) == 1 else set()
+    if len(registers) != 1:
+        n.report("register_action_type not found")
+        return n
+    register = registers.pop()
+    regs = []
+    for call in idautils.CodeRefsTo(register, 0):
+        args = _register_args(call)
+        if args is None:
+            print("  action_types: call at %s not read" % symbols._hex(call - symbols._image_base()))
+            continue
+        for name, variant, fields in args:
+            suffix = "" if variant == 0 else "_variant%d" % variant
+            regs.append((name + suffix, dict(fields)))
+    # Who uses each function or vtable, in any role: identical code is
+    # folded, so one function can be one class's clone and another's create.
+    uses = {}
+    for name, fields in regs:
+        if 3 in fields:
+            vt = _action_vtable(fields[3])
+            if vt is not None:
+                fields["vt"] = vt
+        for f in fields.values():
+            uses.setdefault(f, set()).add(name)
+    count = {}
+    for name, _ in regs:
+        count[name] = count.get(name, 0) + 1
+    for name in sorted(k for k, v in count.items() if v != 1):
+        print("  action_types: %s registered %d times, not named" % (name, count[name]))
+    for name, fields in regs:
+        if count[name] != 1:
+            continue
+        what = "the %s action (Actions::register_action_type)" % name
+        for index, method, how in ((3, "create", "Creates %s: create(ActionContext*, shared_ptr<ActiveSkillInstance>*, u8)."),
+                                   (2, "clone", "Clones %s: clone(const Action&)."),
+                                   (1, "on_skill_added", "The on_skill_added hook of %s.")):
+            if index in fields and uses[fields[index]] == {name} \
+                    and list(fields.values()).count(fields[index]) == 1:
+                n.name(fields[index], "Actions::%s::%s" % (name, method), how % what)
+        if "vt" in fields and uses[fields["vt"]] == {name}:
+            n.name(fields["vt"], "Actions::%s::vftable" % name, "The vtable of %s." % what)
+    n.report("%d registrations" % len(regs))
     return n
 
 
@@ -188,7 +365,7 @@ def run():
     strings = _strings()
     named = []
     conflicts = 0
-    for p in (dat_tables,):
+    for p in (dat_tables, action_types):
         n = p(strings)
         named += n.named
         conflicts += len(n.conflicts)

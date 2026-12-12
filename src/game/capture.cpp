@@ -384,7 +384,7 @@ void player_and_actor(Tally& t, const Found& f) {
         e.add("idle", current == 0);
         if (current != 0) {
             e.hex("action_vt", vt_rva(current));
-            e.hex("action_skill_id", read<std::uint16_t>(current + o::kActionSkillId).value_or(0));
+            e.hex("action_type", read<std::uint16_t>(current + o::kActionTypeKey).value_or(0));
         }
         e.add("pathing", read_ptr(c + o::kActorPathingAction) != 0);
         e.add("queued", read_ptr(c + o::kActorQueuedAction) != 0);

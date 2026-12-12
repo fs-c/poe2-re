@@ -132,6 +132,50 @@ inline constexpr std::uint32_t kMinimapIconHidden = 0x38;
 // 3 unique (its debug dump, vtable slot 13, prints "Rarity: " and the u32's
 // name).
 inline constexpr std::uint32_t kObjectMagicPropertiesRarity = 0x144;
+// Its mods (monsters.md "Monster-wide numbers"): vectors of 0x40-byte
+// entries, each a Mods row* at +0x28 (Id first). The explicit ones are built
+// lazily: valid once the pending function at +0x1E8 is null.
+inline constexpr std::uint32_t kOmpImplicitMods = 0x150;
+inline constexpr std::uint32_t kOmpExplicitMods = 0x168;
+inline constexpr std::uint32_t kOmpModsPending = 0x1E8;
+inline constexpr std::uint32_t kOmpModSize = 0x40;
+inline constexpr std::uint32_t kOmpModRow = 0x28;
+
+// A monster (monsters.md "The monster itself"): Monster component +0x18 its
+// type's MonsterDescriptor: +0x10 MonsterVarieties row, +0x20 u32 level,
+// +0x27 u8 is_boss.
+inline constexpr std::uint32_t kMonsterDescriptor = 0x18;
+inline constexpr std::uint32_t kMonsterDescriptorVariety = 0x10;
+inline constexpr std::uint32_t kMonsterDescriptorLevel = 0x20;
+inline constexpr std::uint32_t kMonsterDescriptorIsBoss = 0x27;
+// MonsterVarieties row (1046 bytes): numeric columns between loader-confirmed
+// ones, names from the community schema.
+inline constexpr std::uint32_t kVarietyMinAttackDistance = 0x20;  // i32
+inline constexpr std::uint32_t kVarietyMaxAttackDistance = 0x24;  // i32 cells from the edge
+inline constexpr std::uint32_t kVarietyBehaviour = 0x7C;          // i32, g_monster_behaviour_names
+inline constexpr std::uint32_t kVarietyExperience = 0xA8;         // i32
+inline constexpr std::uint32_t kVarietyTags = 0x98;               // {u64 n, ptr} of 16-byte handles
+inline constexpr std::uint32_t kVarietyGrantedEffects = 0xD0;     // {u64 n, ptr} of 16-byte handles
+inline constexpr std::uint32_t kVarietyName = 0x110;              // wchar*
+inline constexpr std::uint32_t kVarietyDamageMultiplier = 0x118;  // i32
+inline constexpr std::uint32_t kVarietyLifeMultiplier = 0x11C;    // i32
+inline constexpr std::uint32_t kVarietyAttackSpeed = 0x120;       // i32
+inline constexpr std::uint32_t kVarietyBossHealthBar = 0x303;     // u8
+inline constexpr std::uint32_t kPositionedSize = 0x1F8;           // i8, cells
+// The ClientActor's skills: +0x9E0 ActiveSkillManager, its +0x148/+0x150
+// vector of 16-byte shared_ptr<ActiveSkillInstance>.
+inline constexpr std::uint32_t kActorSkillManager = 0x9E0;
+inline constexpr std::uint32_t kSkillManagerSkills = 0x148;
+
+// A GroundEffect component (monsters.md "Ground effects"): +0x58 GroundEffects
+// row (+0 its GroundEffectTypes row, Id first); the shape in grid cells.
+inline constexpr std::uint32_t kGroundEffectRow = 0x58;
+inline constexpr std::uint32_t kGroundEffectRadius = 0x68;  // i32
+inline constexpr std::uint32_t kGroundEffectInner = 0x6C;   // i32
+inline constexpr std::uint32_t kGroundEffectLength = 0x70;  // i32
+inline constexpr std::uint32_t kGroundEffectAngle = 0x74;   // u16 degrees
+inline constexpr std::uint32_t kGroundEffectTimeLeft = 0x7C;  // f32 s, +inf none
+inline constexpr std::uint32_t kGroundEffectEnded = 0x80;   // u8
 // Chest (entities.md "Chest"): its type's ChestDescriptor (the .ot's Chest
 // section), opened, locked (both as the server sends them; a strongbox is
 // locked while its encounter runs).
@@ -175,7 +219,77 @@ inline constexpr std::uint32_t kActorCurrentAction = 0x250;
 inline constexpr std::uint32_t kActorPathingAction = 0x258;
 inline constexpr std::uint32_t kActorQueuedAction = 0x260;
 inline constexpr std::uint32_t kActorStateFlags = 0x2B0;
-inline constexpr std::uint32_t kActionSkillId = 0x120;  // u16, 0x2909 = move
+// Actions (monsters.md "Actions"): the action type key is a u16 hash of the
+// action class's registered name ("Move" -> 0x2909).
+inline constexpr std::uint32_t kActionTypeKey = 0x120;  // u16
+inline constexpr std::uint16_t kActionTypeMove = 0x2909;
+inline constexpr std::uint32_t kActorAnimationController = 0x240;
+inline constexpr std::uint32_t kActorDetachedActions = 0x280;  // vector<Action*>
+inline constexpr std::uint32_t kActionSkill = 0xF8;  // ActiveSkillInstance*
+inline constexpr std::uint32_t kActionId = 0x124;    // u16, the server's
+inline constexpr std::uint32_t kActionCompletionPoint = 0x150;  // i32
+inline constexpr std::uint32_t kActionFlags = 0x158;            // u16
+inline constexpr std::uint16_t kActionFlagEnded = 0x20;
+inline constexpr std::uint16_t kActionFlagOrigin = 0x2000;  // kActionOrigin holds it
+inline constexpr std::uint32_t kActionTargetEntity = 0x170;  // GameObject*
+inline constexpr std::uint32_t kActionTargetGrid = 0x178;    // i32 x, y
+inline constexpr std::uint32_t kActionOrigin = 0x180;        // i32 x, y
+inline constexpr std::uint32_t kActionActiveTime = 0x1D0;    // f32 s
+inline constexpr std::uint32_t kActionLayer = 0x268;  // its byte +0x1A: plays on layer 10
+// An ActiveSkillInstance's skill: GrantedEffectsPerLevel row -> +0 its
+// GrantedEffects row (Id first) -> +0x50 its ActiveSkills row (Id first) ->
+// +0x18 its ActionTypes row (Id first, the u16 key at +8).
+inline constexpr std::uint32_t kAsiGrantedEffectPerLevel = 0x58;
+inline constexpr std::uint32_t kGrantedEffectSkillId = 0x9C;  // i32, the Geometry*/... rows' Id
+inline constexpr std::uint32_t kGrantedEffectActiveSkill = 0x50;
+inline constexpr std::uint32_t kActiveSkillActionType = 0x18;
+// GeometryAttack/GeometrySpell (one class, two keys) keep their
+// GeometryAttack.dat row; delayed hits are clones on the Actor's detached
+// list.
+inline constexpr std::uint16_t kActionTypeGeometryAttack = 0xD9BD;
+inline constexpr std::uint16_t kActionTypeGeometrySpell = 0xCCF6;
+inline constexpr std::uint32_t kGeometryAttackRow = 0x5B8;
+inline constexpr std::uint32_t kGeometryRowDelayMs = 0x24;   // i32
+inline constexpr std::uint32_t kGeometryRowShape = 0x28;     // i32: 1 circle, 2 cone, 3 rect, 4, 5
+inline constexpr std::uint32_t kGeometryRowAngle = 0x71;     // i32 degrees
+inline constexpr std::uint32_t kGeometryRowDurationMs = 0x152;  // i32
+inline constexpr std::uint32_t kGeometryCloneDelayed = 0x548;  // i32, 1
+inline constexpr std::uint32_t kGeometryCloneDelay = 0x564;    // f32
+inline constexpr std::uint32_t kGeometryCloneElapsed = 0x568;  // f32
+inline constexpr std::uint32_t kGeometryCloneDuration = 0x574;  // f32
+inline constexpr std::uint32_t kGeometryCloneTarget = 0x57C;   // origin, vector (i32 x, y each)
+
+// Animation (monsters.md "Timing"): the Animated component's object holds
+// the AnimationController; its main track is a CurrentAnimation.
+inline constexpr std::uint32_t kAnimatedObject = 0x438;
+inline constexpr std::uint32_t kAnimationControllerSpeed = 0x178;  // f32, global
+inline constexpr std::uint32_t kAnimationControllerTrack = 0x180;  // CurrentAnimation
+inline constexpr std::uint32_t kTrackMeta = 0x00;      // AnimationMetadata*
+inline constexpr std::uint32_t kTrackIndex = 0x10;     // i32, -1 none
+inline constexpr std::uint32_t kTrackPosition = 0x24;  // f32 s
+inline constexpr std::uint32_t kTrackSpeed = 0x30;     // f32
+inline constexpr std::uint32_t kTrackStart = 0x38;     // f32 s
+inline constexpr std::uint32_t kTrackEnd = 0x3C;       // f32 s
+inline constexpr std::uint32_t kTrackIgnoreGlobal = 0x54;  // u8
+inline constexpr std::uint32_t kMetaEvents = 0x10;  // vector<vector<Event*>> by index
+// Melee damage patterns (melee_data.damage_patterns of the animation
+// controller file; parser sub_14206F2D0; confirmed live): a vector sorted on
+// the animation index of 32-byte {u32 index, pad, vector<DamagePattern>}.
+inline constexpr std::uint32_t kMetaMelee = 0xC0;
+inline constexpr std::uint32_t kMeleeEntrySize = 0x20;
+inline constexpr std::uint32_t kMeleePatterns = 0x08;
+inline constexpr std::uint32_t kDamagePatternSize = 0xD0;
+inline constexpr std::uint32_t kPatternShape = 0x00;  // 0 cone 1 rectangle 2 circle 3 hourglass 4 crescent
+inline constexpr std::uint32_t kPatternKeyFrames = 0x08;  // vector<{f32, f32}>
+inline constexpr std::uint32_t kPatternWidth = 0x20;
+inline constexpr std::uint32_t kPatternLength = 0x24;
+inline constexpr std::uint32_t kPatternAngle = 0x28;
+inline constexpr std::uint32_t kPatternDetached = 0xA9;  // u8 is_detached
+inline constexpr std::uint32_t kEventTime = 0x0C;   // f32 s, the track's position
+inline constexpr std::uint32_t kEventName = 0x18;   // std::string
+inline constexpr std::uint32_t kEventHash = 0x38;   // u16: name hash | 0x8000
+inline constexpr std::uint16_t kEventContact = 0x9B8D;     // "contact"
+inline constexpr std::uint16_t kEventContactAlt = 0xFBBD;  // preferred when present
 
 // Stats (data.md)
 inline constexpr std::uint32_t kStatsContainer = 0x160;

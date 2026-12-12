@@ -76,8 +76,8 @@ void Sessions::ClientInstanceSession::use_skill(ClientInstanceSession *s,
   `Sessions::ClientInstanceGameSession::send_packet(s+0x1A8, &packet)`, then
   `Network::Tcpstream::flush(game_session+0x2278, 0, 0)`.
 - **Move** = `use_skill(s, 0x20002909, 0, &grid, flags, a, 0xFF)`
-  (`maybe_InputActionQueueBase::move_to` 0x1e2630). `0x2909` is the Move skill
-  id, as in PoE 1.
+  (`maybe_InputActionQueueBase::move_to` 0x1e2630). `0x2909` is the Move action
+  type key (monsters.md "Actions": a hash of the name "Move"), as in PoE 1.
 - **On an entity**: `Sessions::ClientInstanceSession::use_skill_on_entity` (`0x24ead30`):
   `(s, skill_key, Entity* target, u16 flags, u8, u8)` takes the id from
   `target+0x88` and the grid from `target+0x98 -> +0x44C` (absolute). The
@@ -89,8 +89,8 @@ void Sessions::ClientInstanceSession::use_skill(ClientInstanceSession *s,
 Skill key format (u32): the top 3 bits are a category; `0x2xxxxxxx` is used
 for built-in actions (Move `0x20002909`, interactions), real skills use the
 `ActiveSkillInstance+0x40` dword (the queue also tests categories
-`0x6`/`0x8` there). The low 16 bits of built-ins equal the skill id
-(`ActiveSkillInstance+0x44`).
+`0x6`/`0x8` there). The low 16 bits of built-ins equal the action
+type key (`ActiveSkillInstance+0x44`; monsters.md).
 
 Thread: these run on the game's main/input thread in the game; calling from
 another thread must at least respect the Tcpstream SRW lock that
@@ -190,11 +190,13 @@ Wire format of 0x1B7 (Write `0x2156200` -> `0x21b32b0`, big-endian):
 - vfunc `0x178`/`0x180`: `ActiveSkillManager*` (ClientActor returns
   `this+0x9E0`); manager `+0x148/+0x150` vector of
   `shared_ptr<ActiveSkillInstance>` (16 bytes each).
-- `Action`: `+0xF8` `ActiveSkillInstance*`, `+0x120` u16 skill id (0x2909 =
-  Move), `+0x158` u16 flags (0x2000: `+0x180` holds an explicit IVec2
-  location), `+0x168` performer Actor*.
+- `Action` (monsters.md has the full layout): `+0xF8` `ActiveSkillInstance*`,
+  `+0x120` u16 action type key (0x2909 = Move), `+0x158` u16 flags (0x2000:
+  `+0x180` holds the origin, the cast-from location), `+0x168` performer
+  Actor*, `+0x170` target entity, `+0x178` target grid.
 - `ActiveSkillInstance`: `+0x40` u32 skill key (what `use_skill` sends), `+0x44`
-  u16 skill id, `+0x58` {GrantedEffect row*, ...} (name), `+0x188` flags
+  u16 action type key, `+0x58` {GrantedEffectsPerLevel row*, ...} (its
+  `+0x00`: the GrantedEffects row, the name), `+0x188` flags
   (bit 1 tested by the queue), `+0x192` u8 flags.
 
 "Is the player casting/moving/idle": `actor+0x250 == 0` idle; else

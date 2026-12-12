@@ -91,6 +91,7 @@ const Scene& Reader::read_scene() {
     s.player_x = *wx / o::kWorldPerGrid;
     s.player_y = *wy / o::kWorldPerGrid;
     log_action(r.player);
+    probe_.update(index_, r.world, r.player);
     if (const double t = now_s(); t - marks_at_ >= kMarksEvery) {
         marks_at_ = t;
         read_marks(r.world, r.player);
@@ -251,17 +252,17 @@ void Reader::log_marks_left() {
 void Reader::log_action(uintptr_t player) {
     const uintptr_t actor = index_.find(player, "Actor");
     const uintptr_t action = read_ptr(actor + o::kActorCurrentAction);
-    const std::uint16_t skill =
-        action != 0 ? read<std::uint16_t>(action + o::kActionSkillId).value_or(0) : 0;
-    if (action == last_action_ && skill == last_skill_) {
+    const std::uint16_t type =
+        action != 0 ? read<std::uint16_t>(action + o::kActionTypeKey).value_or(0) : 0;
+    if (action == last_action_ && type == last_type_) {
         return;
     }
     last_action_ = action;
-    last_skill_ = skill;
+    last_type_ = type;
     auto e = events().event("action");
     e.add("idle", action == 0);
     if (action != 0) {
-        e.hex("skill_id", skill).hex("vt", vt_rva(action));
+        e.hex("type", type).hex("vt", vt_rva(action));
         e.hex("state_flags", read<std::uint32_t>(actor + o::kActorStateFlags).value_or(0));
     }
     events().write(std::move(e));

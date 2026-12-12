@@ -7,6 +7,7 @@
 // the player's action changes (what it does, as it does it).
 
 #include "game/access.hpp"
+#include "game/action_probe.hpp"
 
 #include <cstdint>
 #include <string>
@@ -94,13 +95,14 @@ class Reader {
 
     Scene scene_;
     ComponentIndex index_;
+    ActionProbe probe_;  // temporary (game/action_probe.hpp)
     std::unordered_map<std::uint32_t, Known> known_;  // by entity id, this area's
     // How far from the player marks were when the game stopped holding them
     // (alive), this area: how far it holds them (logged on leaving the area).
     std::vector<float> left_at_;
     double marks_at_ = -1e9;  // seconds, when last read
     std::uintptr_t last_action_ = 0;
-    std::uint16_t last_skill_ = 0;
+    std::uint16_t last_type_ = 0;  // the action type key
     std::string logged_why_;  // the last "scene" event's
     bool logged_no_rarity_ = false;  // in this area
 };
