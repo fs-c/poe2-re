@@ -52,8 +52,11 @@ and everything with a minimap icon, by its icon's name. Shift+F11 switches it
 between a window and an overlay over the whole screen, drawn as the game
 draws the ground about the player. It is click-through unless Ctrl is held:
 then drag pans, the wheel zooms, double-click follows the player again. Its
-options are in the panel (map), saved with ImGui's in
-`%APPDATA%\poe2-re\imgui.ini`. What it shows is read once a frame
+options are in the panel, saved with ImGui's in `%APPDATA%\poe2-re\imgui.ini`:
+the map tab's look view has each layout's look and contrast (a dark halo
+under walls, marks and labels, two-tone dashed walls, a pulse), its marks view
+each kind of mark's (`monster`, `monster asleep`, `player`, or a MinimapIcons Id): shown,
+icon, colour, size, label and its text (`src/ui/marks.cpp`). What it shows is read once a frame
 (`src/game/scene.cpp`), which also logs an `area` event on every area change
 and an `action` event whenever the player's action changes.
 

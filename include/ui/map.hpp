@@ -18,7 +18,8 @@ void map_install_settings();
 void map_toggle();
 void map_switch_layout();
 
-// The panel's map tab: the current layout's look, what is marked.
+// The panel's map tab: show, layout, follow; then a look view (the current
+// layout's look and contrast) and a marks view (ui/marks.hpp).
 void map_options(const game::Scene& scene);
 
 void draw_map(const game::Scene& scene);

@@ -1,0 +1,44 @@
+#pragma once
+
+// How the map draws each kind of mark: shown or not, its icon, colour, size
+// and label. A kind is "monster", "monster asleep", "player" or a MinimapIcons
+// Id (exits and POIs). It takes its defaults the first time it is seen, then
+// keeps what the map's marks view sets, in ImGui's ini. Present thread,
+// under the ImGui lock.
+
+#include "game/scene.hpp"
+#include "imgui.h"
+
+#include <string>
+#include <string_view>
+
+namespace poe2::ui {
+
+// Saved by index in the ini: new shapes go at the end.
+enum class Shape : int { Dot, Ring, RingDot, Square, Diamond, Triangle, Cross, Plus, Star, Chest };
+
+struct MarkStyle {
+    bool show = true;
+    Shape shape = Shape::Dot;
+    int rgb = 0xEBEBEB;
+    float size = 1.0f;  // times the look's mark size
+    bool label = false;
+    std::string text;  // the label; the kind's name when empty
+};
+
+// The style of m's kind, made on first sight; the label to draw in *label.
+MarkStyle& mark_style(const game::Mark& m, std::string_view* label);
+
+// A shape about p of radius r; grow > 0 widens it by that many pixels on
+// every side (its halo).
+void draw_shape(ImDrawList* dl, Shape shape, ImVec2 p, float r, float grow, ImU32 color);
+// How far right of its centre a shape of radius r reaches.
+float shape_extent(Shape shape, float r);
+
+// The styles in ImGui's ini; once, before the first frame.
+void marks_install_settings();
+
+// The map tab's marks view: every kind seen, those in the area first.
+void marks_options(const game::Scene& scene);
+
+}  // namespace poe2::ui

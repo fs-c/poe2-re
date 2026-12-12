@@ -3,6 +3,8 @@
 #include "game/offsets.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "ui/marks.hpp"
+#include "ui/widgets.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,6 +33,11 @@ enum class Turn : int {
     Perspective = 1,  // as the game draws the ground about the player
 };
 
+enum class Wall : int {
+    Solid = 0,
+    Dashed = 1,  // dashes of the wall colour and the halo colour in turn
+};
+
 // What one layout looks like.
 struct Look {
     float zoom = 1.0f;      // a multiple of the zoom that fits the area
@@ -43,7 +50,19 @@ struct Look {
     int outline_rgb = 0x9EC89E;
     float outline_width = 1.5f;
     float mark_size = 1.0f;
+    // For the map to stand out of whatever the game draws beneath it: a dark
+    // casing under walls, marks, labels and the player.
+    float halo = 0.6f;
+    float halo_width = 1.0f;  // px beyond each side
+    int halo_rgb = 0x000000;
+    Wall wall = Wall::Solid;
+    float dash_px = 10.0f;
+    // How far the walls swing towards the halo colour and back, every
+    // kPulsePeriod seconds.
+    float pulse = 0.0f;
 };
+
+constexpr double kPulsePeriod = 1.6;
 
 struct Options {
     bool show = false;
@@ -52,10 +71,6 @@ struct Options {
         {.backdrop = 0.6f, .fill = 0.45f, .outline = 0.9f},
         {.backdrop = 0.0f, .fill = 0.0f, .outline = 0.8f},
     };
-    bool monsters = true;
-    bool pois = true;
-    bool labels = true;
-    bool players = true;
     bool border = true;
 
     Look& look() { return looks[static_cast<int>(layout)]; }
@@ -70,14 +85,19 @@ constexpr float kZoomMax = 64.0f;
 // The most pixels a cell may take.
 constexpr float kMaxCellPx = 24.0f;
 
-ImU32 with_alpha(int rgb, float alpha) {
-    return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF,
-                    static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
-}
-
 // rgb with each channel scaled by k (0..1).
 int scaled(int rgb, float k) {
     const auto ch = [&](int shift) { return static_cast<int>(((rgb >> shift) & 0xFF) * k); };
+    return ch(16) << 16 | ch(8) << 8 | ch(0);
+}
+
+// a towards b by t (0..1).
+int mixed(int a, int b, float t) {
+    const auto ch = [&](int shift) {
+        const float x = static_cast<float>((a >> shift) & 0xFF);
+        const float y = static_cast<float>((b >> shift) & 0xFF);
+        return static_cast<int>(x + (y - x) * t + 0.5f);
+    };
     return ch(16) << 16 | ch(8) << 8 | ch(0);
 }
 
@@ -507,70 +527,94 @@ Xform step_view(View& view,
 
 // ---- Drawing --------------------------------------------------------------------
 
-ImU32 mark_color(const Mark& m) {
-    switch (m.kind) {
-        case MarkKind::Monster:
-            return IM_COL32(235, 70, 60, 230);
-        case MarkKind::Exit:
-            return IM_COL32(250, 210, 90, 240);
-        case MarkKind::OtherPlayer:
-            return IM_COL32(90, 220, 120, 230);
-        case MarkKind::Poi:
-            break;
+// The look's halo colour at `alpha` times its opacity; 0 when it has none.
+ImU32 halo_color(const Look& look, float alpha) {
+    return with_alpha(look.halo_rgb, look.halo * alpha);
+}
+
+// A label left-aligned at `at`, ringed in the halo colour.
+void draw_label(ImDrawList* dl, const Look& look, ImVec2 at, ImU32 color, std::string_view text) {
+    const char* begin = text.data();
+    const char* end = begin + text.size();
+    if (look.halo > 0.0f) {
+        const ImU32 ring = halo_color(look, look.marks);
+        const float o = (std::max)(1.0f, std::round(look.halo_width));
+        for (const auto [dx, dy] : {std::pair{-o, -o}, {0.0f, -o}, {o, -o}, {-o, 0.0f}, {o, 0.0f},
+                                    {-o, o}, {0.0f, o}, {o, o}}) {
+            dl->AddText(ImVec2(at.x + dx, at.y + dy), ring, begin, end);
+        }
     }
-    if (m.icon == "Waypoint") {
-        return IM_COL32(110, 200, 250, 240);
-    }
-    if (m.icon == "Checkpoint") {
-        return IM_COL32(150, 170, 255, 230);
-    }
-    return IM_COL32(235, 235, 235, 230);
+    dl->AddText(at, color, begin, end);
 }
 
 void draw_marks(ImDrawList* dl, const Scene& scene, const Look& look, const Xform& x) {
-    const float r = 3.0f * look.mark_size;
+    struct Drawn {
+        ImVec2 p;
+        float r;
+        const MarkStyle* style;
+        std::string_view label;
+    };
+    std::vector<Drawn> drawn;
+    drawn.reserve(scene.marks.size());
     for (const Mark& m : scene.marks) {
-        const bool show = m.kind == MarkKind::Monster       ? g_opts.monsters
-                          : m.kind == MarkKind::OtherPlayer ? g_opts.players
-                                                            : g_opts.pois;
-        if (!show) {
-            continue;
-        }
-        const ImVec2 p = x.to_screen(m.x, m.y);
-        const ImU32 color = faded(mark_color(m), look.marks);
-        switch (m.kind) {
-            case MarkKind::Monster:
-                // Filled awake, hollow asleep (the other entity map).
-                if (m.active) {
-                    dl->AddCircleFilled(p, r * 0.8f, color, 10);
-                } else {
-                    dl->AddCircle(p, r * 0.8f, color, 10, 1.2f);
-                }
-                break;
-            case MarkKind::Exit:
-                dl->AddTriangleFilled(ImVec2(p.x, p.y - r * 1.8f), ImVec2(p.x + r * 1.6f, p.y + r),
-                                      ImVec2(p.x - r * 1.6f, p.y + r), color);
-                break;
-            case MarkKind::OtherPlayer:
-                dl->AddCircleFilled(p, r, color, 12);
-                break;
-            case MarkKind::Poi:
-                if (m.icon == "Waypoint") {
-                    dl->AddCircle(p, r * 1.6f, color, 16, 2.0f);
-                    dl->AddCircleFilled(p, r * 0.6f, color, 10);
-                } else {
-                    dl->AddCircleFilled(p, r, color, 12);
-                }
-                break;
-        }
-        if (g_opts.labels && m.kind != MarkKind::Monster && m.kind != MarkKind::OtherPlayer &&
-            !m.icon.empty()) {
-            const ImVec2 at(p.x + r * 2.0f, p.y - ImGui::GetTextLineHeight() * 0.5f);
-            dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), faded(IM_COL32(0, 0, 0, 200), look.marks),
-                        m.icon.c_str());
-            dl->AddText(at, color, m.icon.c_str());
+        std::string_view label;
+        const MarkStyle& s = mark_style(m, &label);
+        if (s.show) {
+            drawn.push_back({x.to_screen(m.x, m.y), 3.0f * look.mark_size * s.size, &s, label});
         }
     }
+    // Every halo first, so none covers a mark.
+    if (look.halo > 0.0f) {
+        const ImU32 ring = halo_color(look, look.marks);
+        for (const Drawn& d : drawn) {
+            draw_shape(dl, d.style->shape, d.p, d.r, look.halo_width, ring);
+        }
+    }
+    for (const Drawn& d : drawn) {
+        draw_shape(dl, d.style->shape, d.p, d.r, 0.0f, with_alpha(d.style->rgb, look.marks));
+    }
+    const float line = ImGui::GetTextLineHeight();
+    for (const Drawn& d : drawn) {
+        if (d.style->label && !d.label.empty()) {
+            const ImVec2 at(d.p.x + shape_extent(d.style->shape, d.r) + 3.0f, d.p.y - line * 0.5f);
+            draw_label(dl, look, at, with_alpha(d.style->rgb, look.marks), d.label);
+        }
+    }
+}
+
+// A closed polyline in dashes `dash` pixels long, of colours a and b in turn,
+// starting from its first point.
+void dashed_loop(ImDrawList* dl,
+                 const ImVec2* pts,
+                 int n,
+                 float dash,
+                 ImU32 a,
+                 ImU32 b,
+                 float width,
+                 std::vector<ImVec2>& run) {
+    run.assign(1, pts[0]);
+    float left = dash;  // of the current dash
+    bool first = true;
+    for (int i = 0; i < n; ++i) {
+        ImVec2 p = pts[i];
+        const ImVec2 q = pts[(i + 1) % n];
+        float len = std::sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+        while (len > left) {
+            const float t = left / len;
+            p = ImVec2(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t);
+            len -= left;
+            run.push_back(p);
+            dl->AddPolyline(run.data(), static_cast<int>(run.size()), first ? a : b,
+                            ImDrawFlags_None, width);
+            run.assign(1, p);
+            first = !first;
+            left = dash;
+        }
+        left -= len;
+        run.push_back(q);
+    }
+    dl->AddPolyline(run.data(), static_cast<int>(run.size()), first ? a : b, ImDrawFlags_None,
+                    width);
 }
 
 // The map in the clip rectangle: ground, walls, marks, the player.
@@ -624,26 +668,45 @@ void draw_body(ImDrawList* dl,
         }
     }
     if (look.outline > 0.0f) {
-        const ImU32 color = with_alpha(look.outline_rgb, look.outline);
-        std::vector<ImVec2> line;
+        // The loops in view (not too small to see), on screen.
+        std::vector<ImVec2> pts;
+        std::vector<std::pair<std::size_t, int>> loops;
         for (const Contour& c : terrain.wall_loops()) {
-            // Out of view, or too small to see.
             if (c.x1 < x_first || c.x0 > x_last || c.y1 < y_first || c.y0 > y_last ||
                 (std::max)(c.x1 - c.x0, c.y1 - c.y0) * x.zoom < 2.0f) {
                 continue;
             }
-            line.clear();
+            loops.emplace_back(pts.size(), static_cast<int>(c.pts.size()));
             for (const ImVec2& p : c.pts) {
-                line.push_back(x.to_screen(p.x, p.y));
+                pts.push_back(x.to_screen(p.x, p.y));
             }
-            dl->AddPolyline(line.data(), static_cast<int>(line.size()), color,
-                            ImDrawFlags_Closed, look.outline_width);
+        }
+        if (look.halo > 0.0f) {
+            const ImU32 casing = halo_color(look, look.outline);
+            for (const auto& [at, n] : loops) {
+                dl->AddPolyline(&pts[at], n, casing, ImDrawFlags_Closed,
+                                look.outline_width + 2.0f * look.halo_width);
+            }
+        }
+        const float swing = look.pulse * 0.5f *
+                            (1.0f - static_cast<float>(std::cos(ImGui::GetTime() * 2.0 * IM_PI / kPulsePeriod)));
+        const ImU32 color = with_alpha(mixed(look.outline_rgb, look.halo_rgb, swing), look.outline);
+        const ImU32 other = with_alpha(look.halo_rgb, look.outline);
+        std::vector<ImVec2> run;
+        for (const auto& [at, n] : loops) {
+            if (look.wall == Wall::Dashed) {
+                dashed_loop(dl, &pts[at], n, look.dash_px, color, other, look.outline_width, run);
+            } else {
+                dl->AddPolyline(&pts[at], n, color, ImDrawFlags_Closed, look.outline_width);
+            }
         }
     }
     draw_marks(dl, scene, look, x);
     const ImVec2 p = x.to_screen(player.x, player.y);
     const float r = 4.0f * look.mark_size;
-    dl->AddCircleFilled(p, r + 1.5f, faded(IM_COL32(0, 0, 0, 200), look.marks), 16);
+    if (look.halo > 0.0f) {
+        dl->AddCircleFilled(p, r + (std::max)(1.5f, look.halo_width), halo_color(look, look.marks), 16);
+    }
     dl->AddCircleFilled(p, r, faded(IM_COL32(255, 255, 255, 240), look.marks), 16);
     dl->PopClipRect();
 }
@@ -793,14 +856,18 @@ void settings_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line
         g_opts.looks[l].outline_width = std::clamp(f, 1.0f, 4.0f);
     } else if (sscanf_s(line, "mark_size%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
         g_opts.looks[l].mark_size = std::clamp(f, 0.5f, 3.0f);
-    } else if (sscanf_s(line, "monsters=%d", &i) == 1) {
-        g_opts.monsters = i != 0;
-    } else if (sscanf_s(line, "pois=%d", &i) == 1) {
-        g_opts.pois = i != 0;
-    } else if (sscanf_s(line, "labels=%d", &i) == 1) {
-        g_opts.labels = i != 0;
-    } else if (sscanf_s(line, "players=%d", &i) == 1) {
-        g_opts.players = i != 0;
+    } else if (sscanf_s(line, "halo%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].halo = std::clamp(f, 0.0f, 1.0f);
+    } else if (sscanf_s(line, "halo_width%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].halo_width = std::clamp(f, 0.5f, 4.0f);
+    } else if (sscanf_s(line, "halo_rgb%d=%d", &l, &i) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].halo_rgb = i & 0xFFFFFF;
+    } else if (sscanf_s(line, "wall%d=%d", &l, &i) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].wall = i == 1 ? Wall::Dashed : Wall::Solid;
+    } else if (sscanf_s(line, "dash%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].dash_px = std::clamp(f, 3.0f, 40.0f);
+    } else if (sscanf_s(line, "pulse%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].pulse = std::clamp(f, 0.0f, 1.0f);
     } else if (sscanf_s(line, "border=%d", &i) == 1) {
         g_opts.border = i != 0;
     }
@@ -818,47 +885,74 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
                      static_cast<int>(k.turn));
         buf->appendf("fill_rgb%d=%d\noutline_rgb%d=%d\noutline_width%d=%.1f\nmark_size%d=%.1f\n", l,
                      k.fill_rgb, l, k.outline_rgb, l, k.outline_width, l, k.mark_size);
+        buf->appendf("halo%d=%.2f\nhalo_width%d=%.1f\nhalo_rgb%d=%d\nwall%d=%d\ndash%d=%.0f\n"
+                     "pulse%d=%.2f\n",
+                     l, k.halo, l, k.halo_width, l, k.halo_rgb, l, static_cast<int>(k.wall), l,
+                     k.dash_px, l, k.pulse);
     }
-    buf->appendf("monsters=%d\npois=%d\nlabels=%d\nplayers=%d\nborder=%d\n\n", o.monsters ? 1 : 0,
-                 o.pois ? 1 : 0, o.labels ? 1 : 0, o.players ? 1 : 0, o.border ? 1 : 0);
+    buf->appendf("border=%d\n\n", o.border ? 1 : 0);
 }
 
-bool percent_slider(const char* label, float* v) {
-    float pct = *v * 100.0f;
-    if (ImGui::SliderFloat(label, &pct, 0.0f, 100.0f, "%.0f%%")) {
-        *v = pct / 100.0f;
-        return true;
+// The current layout's look and contrast; true when it changed.
+bool look_options(bool window) {
+    bool dirty = false;
+    ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
+    Look& look = g_opts.look();
+    ImGui::SeparatorText(window ? "As the window" : "As the overlay");
+    int turn = static_cast<int>(look.turn);
+    if (ImGui::Combo("up", &turn, "north\0as the game draws it\0")) {
+        look.turn = static_cast<Turn>(turn);
+        dirty = true;
     }
-    return false;
-}
+    tooltip("north: the grid fixed. as the game draws it: the camera's view of the ground "
+            "about the player, so the overlay lines up with the game.");
+    dirty |= ImGui::SliderFloat("zoom", &look.zoom, kZoomMin, kZoomMax, "%.2fx the whole area",
+                                ImGuiSliderFlags_Logarithmic);
+    dirty |= percent_slider("backdrop", &look.backdrop);
+    tooltip("A dark wash behind the map.");
+    dirty |= percent_slider("ground", &look.fill);
+    tooltip("Walkable ground, brighter further from walls. 0 leaves it out.");
+    ImGui::SameLine();
+    dirty |= color_edit("ground colour", &look.fill_rgb);
+    dirty |= percent_slider("walls", &look.outline);
+    ImGui::SameLine();
+    dirty |= color_edit("wall colour", &look.outline_rgb);
+    dirty |= ImGui::SliderFloat("wall width", &look.outline_width, 1.0f, 4.0f, "%.1f px");
+    dirty |= percent_slider("marks", &look.marks);
+    tooltip("Monsters, POIs, other players and you.");
+    dirty |= ImGui::SliderFloat("mark size", &look.mark_size, 0.5f, 3.0f, "%.1fx");
+    tooltip("Each kind's own size (the marks view) times this.");
 
-void tooltip(const char* text) {
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-        ImGui::SetTooltip("%s", text);
+    ImGui::SeparatorText("Contrast");
+    dirty |= percent_slider("halo", &look.halo);
+    tooltip("A casing under walls, marks, labels and you, so they stand out of whatever the "
+            "game draws beneath. 0 leaves it out.");
+    ImGui::SameLine();
+    dirty |= color_edit("halo colour", &look.halo_rgb);
+    dirty |= ImGui::SliderFloat("halo width", &look.halo_width, 0.5f, 4.0f, "%.1f px");
+    int wall = static_cast<int>(look.wall);
+    if (ImGui::Combo("walls as", &wall, "solid lines\0two-tone dashes\0")) {
+        look.wall = static_cast<Wall>(wall);
+        dirty = true;
     }
-}
-
-// A swatch for an 0xRRGGBB colour, its name in the tooltip.
-bool color_edit(const char* name, int* rgb) {
-    float c[3] = {static_cast<float>((*rgb >> 16) & 0xFF) / 255.0f,
-                  static_cast<float>((*rgb >> 8) & 0xFF) / 255.0f,
-                  static_cast<float>(*rgb & 0xFF) / 255.0f};
-    ImGui::PushID(name);
-    const bool changed =
-        ImGui::ColorEdit3("##colour", c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
-                                         ImGuiColorEditFlags_NoTooltip);
-    ImGui::PopID();
-    tooltip(name);
-    if (changed) {
-        *rgb = static_cast<int>(c[0] * 255.0f + 0.5f) << 16 |
-               static_cast<int>(c[1] * 255.0f + 0.5f) << 8 | static_cast<int>(c[2] * 255.0f + 0.5f);
+    tooltip("two-tone dashes: the wall colour and the halo colour in turn, one of which shows "
+            "on any ground.");
+    if (look.wall == Wall::Dashed) {
+        dirty |= ImGui::SliderFloat("dash", &look.dash_px, 3.0f, 40.0f, "%.0f px");
     }
-    return changed;
+    dirty |= percent_slider("pulse", &look.pulse);
+    tooltip("The walls swing towards the halo colour and back, every 1.6 s.");
+    ImGui::PopItemWidth();
+    if (window) {
+        dirty |= ImGui::Checkbox("window frame", &g_opts.border);
+    }
+    return dirty;
 }
 
 }  // namespace
 
 void map_install_settings() {
+    marks_install_settings();
     ImGuiSettingsHandler h;
     h.TypeName = "PoE2Map";
     h.TypeHash = ImHashStr("PoE2Map");
@@ -909,47 +1003,17 @@ void map_options(const Scene& scene) {
     ImGui::Checkbox("follow the player", &nav.follow);
     tooltip("Panning stops following; Ctrl+double-click on the map follows again.");
 
-    ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
-    Look& look = g_opts.look();
-    ImGui::SeparatorText(window ? "As the window" : "As the overlay");
-    int turn = static_cast<int>(look.turn);
-    if (ImGui::Combo("up", &turn, "north\0as the game draws it\0")) {
-        look.turn = static_cast<Turn>(turn);
-        dirty = true;
+    if (ImGui::BeginTabBar("map views")) {
+        if (ImGui::BeginTabItem("look")) {
+            dirty |= look_options(window);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("marks")) {
+            marks_options(scene);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
-    tooltip("north: the grid fixed. as the game draws it: the camera's view of the ground "
-            "about the player, so the overlay lines up with the game.");
-    dirty |= ImGui::SliderFloat("zoom", &look.zoom, kZoomMin, kZoomMax, "%.2fx the whole area",
-                                ImGuiSliderFlags_Logarithmic);
-    dirty |= percent_slider("backdrop", &look.backdrop);
-    tooltip("A dark wash behind the map.");
-    dirty |= percent_slider("ground", &look.fill);
-    tooltip("Walkable ground, brighter further from walls. 0 leaves it out.");
-    ImGui::SameLine();
-    dirty |= color_edit("ground colour", &look.fill_rgb);
-    dirty |= percent_slider("walls", &look.outline);
-    ImGui::SameLine();
-    dirty |= color_edit("wall colour", &look.outline_rgb);
-    dirty |= ImGui::SliderFloat("wall width", &look.outline_width, 1.0f, 4.0f, "%.1f px");
-    dirty |= percent_slider("marks", &look.marks);
-    tooltip("Monsters, POIs, other players and you.");
-    dirty |= ImGui::SliderFloat("mark size", &look.mark_size, 0.5f, 3.0f, "%.1fx");
-    ImGui::PopItemWidth();
-    if (window) {
-        dirty |= ImGui::Checkbox("window frame", &g_opts.border);
-    }
-
-    ImGui::SeparatorText("Marks");
-    dirty |= ImGui::Checkbox("monsters", &g_opts.monsters);
-    tooltip("Hostile and alive: filled in the active entity map, hollow in the other (asleep).");
-    ImGui::SameLine(ImGui::GetFontSize() * 9.0f);
-    dirty |= ImGui::Checkbox("POIs", &g_opts.pois);
-    tooltip("Everything with a minimap icon: exits (a triangle), waypoints (a ring), "
-            "checkpoints, NPCs, league objects.");
-    dirty |= ImGui::Checkbox("POI names", &g_opts.labels);
-    tooltip("The minimap icon's name beside each POI.");
-    ImGui::SameLine(ImGui::GetFontSize() * 9.0f);
-    dirty |= ImGui::Checkbox("other players", &g_opts.players);
     if (dirty) {
         ImGui::MarkIniSettingsDirty();
     }
