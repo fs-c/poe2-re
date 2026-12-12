@@ -137,11 +137,6 @@ inline constexpr std::uint32_t kObjectMagicPropertiesRarity = 0x144;
 inline constexpr std::uint32_t kChestDescriptor = 0x160;
 inline constexpr std::uint32_t kChestOpened = 0x168;
 inline constexpr std::uint32_t kChestLocked = 0x169;
-// ChestDescriptor u8 flags: destroyed when opened, opened by damage (both
-// guess: barrels, pots), locked.
-inline constexpr std::uint32_t kChestDescOpeningDestroys = 0x20;
-inline constexpr std::uint32_t kChestDescOpenOnDamage = 0x24;
-inline constexpr std::uint32_t kChestDescLocked = 0x25;
 // Targetable (entities.md "Targetable"): u8, the targeting check rejects the
 // entity when 0 (confirmed: code; 1 live on what can be targeted).
 inline constexpr std::uint32_t kTargetableTargetable = 0x69;

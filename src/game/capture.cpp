@@ -914,7 +914,7 @@ std::string hex_bytes(uintptr_t at, std::size_t n) {
 // What is near the player, and what is not a monster but can be targeted or
 // is a chest at any distance, nearest first: each entity's path and components,
 // and the fields that tell what can be interacted with (entities.md "Chest",
-// "Targetable"): a Chest's opened and locked and its descriptor's flags,
+// "Targetable"): its rarity, a Chest's opened and locked and its descriptor's flags,
 // Targetable's flags (+0x68..+0x77), InteractionAction's (+0x50..+0x53).
 void nearby(Tally& t, const Found& f) {
     check(t, "nearby", [&](Event& e, std::string& why) {
@@ -965,6 +965,11 @@ void nearby(Tally& t, const Found& f) {
                     read<std::uint8_t>(c + o::kChestOpened).value_or(255),
                     read<std::uint8_t>(c + o::kChestLocked).value_or(255), hex_bytes(c + 0x168, 0x18),
                     hex_bytes(desc + 0x20, 0x10), read_ptr(desc + 0x48));
+            }
+            if (const uintptr_t c = index.find(go, "ObjectMagicProperties"); c != 0) {
+                const auto rarity = read<std::uint32_t>(c + o::kObjectMagicPropertiesRarity);
+                extra += std::format(",\"rarity\":{}",
+                                     rarity ? std::to_string(*rarity) : std::string("null"));
             }
             if (const uintptr_t c = index.find(go, "Targetable"); c != 0) {
                 extra += std::format(",\"targetable\":\"{}\"", hex_bytes(c + 0x68, 0x10));

@@ -29,7 +29,7 @@ constexpr const char* kShapeNames =
     "dot\0ring\0ring and dot\0square\0diamond\0triangle\0cross\0plus\0star\0chest\0person\0speech bubble\0"
     "skull\0";
 constexpr int kShapes = 13;
-constexpr int kMarkKinds = 7;
+constexpr int kMarkKinds = 6;
 
 // A kind of mark: what it was first seen as (for its defaults) and its style.
 struct Kind {
@@ -41,20 +41,24 @@ struct Kind {
 std::map<std::string, Kind, std::less<>> g_kinds;
 bool g_here_only = false;
 
-std::string_view key_of(const Mark& m) {
+// A chest's rarity before its name, as a monster's: "magic EzomyteChest_05".
+constexpr std::string_view kRarityPrefix[4] = {"", "magic ", "rare ", "unique "};
+
+std::string key_of(const Mark& m) {
     switch (m.kind) {
         case MarkKind::Monster:
-            return kMonsterKeys[static_cast<int>(m.rarity)][m.active ? 0 : 1];
+            return std::string(kMonsterKeys[static_cast<int>(m.rarity)][m.active ? 0 : 1]);
         case MarkKind::OtherPlayer:
             return "player";
+        case MarkKind::Chest:
+            return std::string(kRarityPrefix[static_cast<int>(m.rarity)]) +
+                   (m.name.empty() ? "(unnamed)" : m.name);
         case MarkKind::Exit:
         case MarkKind::Poi:
-        case MarkKind::Chest:
-        case MarkKind::Breakable:
         case MarkKind::Interactable:
             break;
     }
-    return m.name.empty() ? std::string_view("(unnamed)") : std::string_view(m.name);
+    return m.name.empty() ? std::string("(unnamed)") : m.name;
 }
 
 // The built-in kinds sort before the icons'.
@@ -92,15 +96,20 @@ MarkStyle default_style(MarkKind kind, bool active, std::string_view key) {
             s.label = true;
             return s;
         case MarkKind::Chest:
+            // By rarity, as monsters.
             s.shape = Shape::Chest;
-            s.rgb = 0xE6B450;
-            s.size = 0.8f;
-            return s;
-        case MarkKind::Breakable:
-            s.show = false;
-            s.shape = Shape::Square;
-            s.rgb = 0xA08C6E;
-            s.size = 0.5f;
+            s.rgb = 0xC8B48C;
+            s.size = 0.7f;
+            if (key.starts_with(kRarityPrefix[1])) {
+                s.rgb = 0x6E8CFF;
+                s.size = 0.85f;
+            } else if (key.starts_with(kRarityPrefix[2])) {
+                s.rgb = 0xFFD23C;
+                s.size = 1.0f;
+            } else if (key.starts_with(kRarityPrefix[3])) {
+                s.rgb = 0xFF8C28;
+                s.size = 1.2f;
+            }
             return s;
         case MarkKind::Interactable:
             s.shape = Shape::Diamond;
@@ -127,15 +136,19 @@ MarkStyle default_style(MarkKind kind, bool active, std::string_view key) {
     return s;
 }
 
-Kind& kind_of(const Mark& m) {
-    const std::string_view key = key_of(m);
+// m's kind and its key, made on first sight. A kind saved for another kind
+// of mark under the same key starts over from m's defaults.
+std::pair<const std::string, Kind>& kind_of(const Mark& m) {
+    const std::string key = key_of(m);
     auto it = g_kinds.find(key);
     if (it == g_kinds.end()) {
-        it = g_kinds.emplace(std::string(key), Kind{m.kind, m.active, default_style(m.kind, m.active, key)})
-                 .first;
+        it = g_kinds.emplace(key, Kind{m.kind, m.active, default_style(m.kind, m.active, key)}).first;
+        ImGui::MarkIniSettingsDirty();
+    } else if (it->second.kind != m.kind) {
+        it->second = Kind{m.kind, m.active, default_style(m.kind, m.active, key)};
         ImGui::MarkIniSettingsDirty();
     }
-    return it->second;
+    return *it;
 }
 
 // ---- Settings ------------------------------------------------------------------
@@ -262,8 +275,8 @@ bool kind_row(const std::string& key, Kind& k, int here, std::span<const int> in
 }  // namespace
 
 MarkStyle& mark_style(const Mark& m, std::string_view* label) {
-    Kind& k = kind_of(m);
-    *label = k.style.text.empty() ? key_of(m) : std::string_view(k.style.text);
+    auto& [key, k] = kind_of(m);
+    *label = k.style.text.empty() ? std::string_view(key) : std::string_view(k.style.text);
     return k.style;
 }
 
@@ -467,7 +480,7 @@ void marks_options(const game::Scene& scene, std::span<const int> in_use) {
     // How many of each kind are in the area; every one of them known.
     std::map<const Kind*, int> here;
     for (const Mark& m : scene.marks) {
-        ++here[&kind_of(m)];
+        ++here[&kind_of(m).second];
     }
     ImGui::Checkbox("only those in this area", &g_here_only);
     ImGui::SameLine();

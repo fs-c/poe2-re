@@ -3,10 +3,11 @@
 // How the map draws each kind of mark: shown or not, its icon, colour, size
 // and label. A kind is a monster's by rarity ("monster", "magic monster",
 // "rare monster", "unique monster", each also "... asleep"), "player", a
-// MinimapIcons Id (exits and POIs) or the name in an entity's metadata path
-// (chests, breakables and other interactables without an icon). It takes its
-// defaults the first time it is seen, then keeps what the map's marks view
-// sets, in ImGui's ini. Present thread, under the ImGui lock.
+// MinimapIcons Id (exits and POIs), a chest's metadata name by rarity
+// ("EzomyteChest_05", "magic EzomyteChest_05", ...) or an interactable's
+// metadata name (both without an icon). It takes its defaults the first time
+// it is seen, then keeps what the map's marks view sets, in ImGui's ini.
+// Present thread, under the ImGui lock.
 
 #include "game/scene.hpp"
 #include "imgui.h"

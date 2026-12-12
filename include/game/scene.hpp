@@ -54,8 +54,7 @@ enum class MarkKind : std::uint8_t {
     Poi,          // any other MinimapIcon
     OtherPlayer,  // a player that is not ours
     // Without a MinimapIcon (docs/game/entities.md "Chest", "Targetable"):
-    Chest,         // a Chest not opened, opened by a click
-    Breakable,     // a Chest not opened, opened by damage (barrels, pots)
+    Chest,         // a Chest not opened
     Interactable,  // anything else targetable with an InteractionAction
 };
 
@@ -73,7 +72,7 @@ struct Mark {
     bool active = true;  // in the active entity map (awake), else the other
     Rarity rarity = Rarity::Normal;  // a monster's or a chest's
     // A POI's or an exit's MinimapIcons Id; else the name in the entity's
-    // metadata path (a chest's, a breakable's, an interactable's).
+    // metadata path (a chest's, an interactable's).
     std::string name;
     std::uint32_t id = 0;  // the entity's, in the entity maps
     bool moves = false;    // a monster or a player: where it was last seen is a guess
@@ -137,6 +136,7 @@ class Reader {
     void read_walk(std::uintptr_t world);
     void read_explored(std::uintptr_t in_game, std::uintptr_t world);
     void read_marks(std::uintptr_t world, std::uintptr_t player);
+    bool read_rarity(std::uintptr_t entity, bool needed, Rarity* out);
     void log_marks_left();
     void log_action(std::uintptr_t player);
     // Scene::cover (docs/game/ui.md "What covers the view"); false when the

@@ -257,6 +257,31 @@ void Reader::read_explored(uintptr_t in_game, uintptr_t world) {
     }
 }
 
+// ObjectMagicProperties' rarity (docs/game/entities.md). Without the
+// component: normal, unless `needed`. False (logged once an area) when it is
+// needed and missing, or not 0..3: the entity is left off the map.
+bool Reader::read_rarity(uintptr_t entity, bool needed, Rarity* out) {
+    const uintptr_t omp = index_.find(entity, "ObjectMagicProperties");
+    *out = Rarity::Normal;
+    if (omp == 0 && !needed) {
+        return true;
+    }
+    const auto rarity = read<std::uint32_t>(omp + o::kObjectMagicPropertiesRarity);
+    if (omp != 0 && rarity && *rarity <= static_cast<std::uint32_t>(Rarity::Unique)) {
+        *out = static_cast<Rarity>(*rarity);
+        return true;
+    }
+    if (!logged_no_rarity_) {
+        logged_no_rarity_ = true;
+        auto e = events().event("marks");
+        e.add("ok", false).add("why", "a mark without a rarity of 0..3");
+        e.add("path", object_path(entity));
+        e.add("rarity", static_cast<std::int64_t>(rarity.value_or(~0u)));
+        events().write(std::move(e));
+    }
+    return false;
+}
+
 void Reader::read_marks(uintptr_t world, uintptr_t player) {
     const double now = now_s();
     const auto team_of = [](uintptr_t entity) {
@@ -291,34 +316,17 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
             } else if (monster) {
                 const auto life =
                     read<std::int32_t>(index_.find(entity, "Life") + o::kLifeLife + o::kPoolCurrent);
-                const auto rarity =
-                    read<std::uint32_t>(index_.find(entity, "ObjectMagicProperties") +
-                                        o::kObjectMagicPropertiesRarity);
                 marked = team_of(entity) != player_team && life && *life > 0;
-                if (marked && (!rarity || *rarity > static_cast<std::uint32_t>(Rarity::Unique))) {
-                    // Every hostile monster has one (the capture's "monsters"
-                    // check): one without is left off the map, and told.
-                    if (!logged_no_rarity_) {
-                        logged_no_rarity_ = true;
-                        auto e = events().event("marks");
-                        e.add("ok", false).add("why", "a monster without a rarity of 0..3");
-                        e.add("path", object_path(entity));
-                        e.add("rarity", static_cast<std::int64_t>(rarity.value_or(~0u)));
-                        events().write(std::move(e));
-                    }
-                    marked = false;
-                }
                 m.kind = MarkKind::Monster;
-                m.rarity = static_cast<Rarity>(rarity.value_or(0));
+                // Every hostile monster has one (the capture's "monsters" check).
+                marked = marked && read_rarity(entity, true, &m.rarity);
             } else if (other_player) {
                 m.kind = MarkKind::OtherPlayer;
             } else if (const uintptr_t chest = index_.find(entity, "Chest"); chest != 0) {
-                const uintptr_t desc = read_ptr(chest + o::kChestDescriptor);
                 const auto opened = read<std::uint8_t>(chest + o::kChestOpened);
-                const auto by_damage = read<std::uint8_t>(desc + o::kChestDescOpenOnDamage);
-                marked = opened && *opened == 0 && by_damage;
-                m.kind = by_damage && *by_damage != 0 ? MarkKind::Breakable : MarkKind::Chest;
+                m.kind = MarkKind::Chest;
                 m.name = metadata_name(entity);
+                marked = opened && *opened == 0 && read_rarity(entity, false, &m.rarity);
             } else if (index_.find(entity, "InteractionAction") != 0) {
                 const auto targetable = read<std::uint8_t>(index_.find(entity, "Targetable") +
                                                            o::kTargetableTargetable);

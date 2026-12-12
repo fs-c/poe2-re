@@ -249,12 +249,15 @@ re/types.h). **confirmed from code [0x6b1d2c23]**:
 The descriptor's flags: `+0x20 opening_destroys`, `+0x21 large`,
 `+0x24 open_on_damage`, `+0x25 locked`, `+0x2A silent_lock`, `+0x2C rarity`;
 `+0x48` set means opening waits on the StateMachine's `started` (guess:
-strongboxes and other encounters). The map (`src/game/scene.cpp`) marks a
-Chest without a MinimapIcon that is not opened: a *breakable* when
-`open_on_damage` (guess: barrels, pots; hidden by default), else a *chest*,
-each kind by its metadata name. Open: whether a buried cache is a Chest at all
-(capture `nearby` next to one), and whether `opening_destroys` and
-`open_on_damage` separate breakables from caches as expected.
+strongboxes and other encounters). **Live [0x6b1d2c23]** (capture `nearby`,
+G1_12 Freythorn): every chest around (`Metadata/Chests/...`: Ezomyte chests,
+wicker baskets, forest caches, a MossyChest14MagicAndRare) had
+`opening_destroys` set and an `ObjectMagicProperties`, so a chest has a rarity
+as a monster does; `open_on_damage` was set on the Ezomyte chests and baskets
+but not the caches, so it does not tell small containers apart from caches.
+The map (`src/game/scene.cpp`) marks every Chest without a MinimapIcon that
+is not opened, by its metadata name and rarity (normal without an
+ObjectMagicProperties).
 
 ### Targetable
 
