@@ -807,10 +807,16 @@ void monsters(Tally& t, const Found& f) {
 // {"vt", "visible", "name", "children"} of a control.
 std::string control_json(uintptr_t c) {
     const auto flags = read<std::uint32_t>(c + o::kUiFlags).value_or(0);
-    return std::format("\"vt\":\"0x{:x}\",\"visible\":{},\"name\":{},\"children\":{}", vt_rva(c),
-                       (flags & o::kUiFlagVisible) != 0,
+    const auto f = [&](std::uint32_t at) { return num(read<float>(c + at).value_or(NAN), 1); };
+    return std::format("\"vt\":\"0x{:x}\",\"visible\":{},\"name\":{},\"children\":{},"
+                       "\"flags\":\"0x{:x}\",\"pos\":[{},{}],\"size\":[{},{}],\"mode\":{},"
+                       "\"scale\":{}",
+                       vt_rva(c), (flags & o::kUiFlagVisible) != 0,
                        json_quoted(read_wstring(c + o::kUiName, 128).value_or("?")),
-                       ptr_vector(c + o::kUiChildren, 4096).size());
+                       ptr_vector(c + o::kUiChildren, 4096).size(), flags, f(o::kUiPosition),
+                       f(o::kUiPosition + 4), f(o::kUiSize), f(o::kUiSize + 4),
+                       read<std::uint8_t>(c + o::kUiScaleMode).value_or(0xFF),
+                       num(read<float>(c + o::kUiScale).value_or(NAN), 3));
 }
 
 void ui(Tally& t, const Found& f) {
@@ -819,6 +825,7 @@ void ui(Tally& t, const Found& f) {
             return false;
         }
         e.hex("root_flags", read<std::uint32_t>(f.ui_root + o::kUiFlags).value_or(0));
+        e.raw("root", "{" + control_json(f.ui_root) + "}");
         // The open side panels (ui.md: what HidePanel closes).
         std::string open = "[";
         for (std::uint32_t k = 0; k < 2; ++k) {

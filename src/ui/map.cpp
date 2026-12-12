@@ -1044,7 +1044,7 @@ void draw_map(const Scene& scene) {
         return;
     }
     // Out of the way of what covers the view (and of its clicks).
-    if (scene.ok && scene.full_screen_panel) {
+    if (scene.ok && !scene.cover.empty()) {
         return;
     }
     draw_window(scene);

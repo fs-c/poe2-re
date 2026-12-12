@@ -26,7 +26,9 @@ Escape menu: **not** on the state stack with the menu open (confirmed live
   and keeps `PauseScreen+0x2C8` at `+0xF40`, null while closed (live); the
   map hides while that PauseScreen is visible. Its UI is
   UI::Controls::InGame::PauseScreen (ctor 0x30ebc0), loaded from
-  Metadata/UI/InGameState/EscapeMenu.ui (HotCoolEscapeMenu.ui when the bool is set)
+  Metadata/UI/InGameState/EscapeMenu.ui (HotCoolEscapeMenu.ui when the bool is set).
+  The Esc menu that does not pause (in town) is another control: the
+  FloatingPauseScreen at UI root +0xB58 ("What covers the view").
 ```
 
 ## Control (base class)
@@ -172,9 +174,9 @@ child)) appends a child.
   +0xB18; ShowPanel elsewhere with +0x748, +0x750, +0x760, +0x7D8, +0x7E0).
   Which offset is the inventory/stash/... is not identified.
 - Escape menu: the PauseScreen of `States::EscapeState` (RTTI:
-  `PauseScreen(ControlManager&, EscapeState&, bool)`), so "escape menu open" =
-  EscapeState on top of the state stack (state agent). PauseScreen+0x2E0 =
-  "escape_menu_inner".
+  `PauseScreen(ControlManager&, EscapeState&, bool)`), PauseScreen+0x2E0 =
+  "escape_menu_inner"; or the FloatingPauseScreen (UI root +0xB58), which
+  does not pause. Neither is on the state stack (live).
 - Chat: `UI::Controls::InGame::ChatBox::ChatBox` (0x2159a0, size 0x600),
   created by 0x11be090 and appended to a control's children. Classes
   ChatBoxMessageList, ChatInputBox, ChatBox_Console exist (RTTI).
@@ -182,6 +184,37 @@ child)) appends a child.
 - Item tooltip: `UI::Controls::ItemControls::ItemPopup` (unimplemented copy
   ctor 0x1a2dd40); its vtable was not resolved (the stub builds it through a
   helper). Hovered item: not found.
+
+## What covers the view
+
+The overlay's map hides under what covers the view (`Reader::read_cover`,
+logged as a `cover` event each time it changes):
+
+- another state over the InGameState (a loading screen), or an Esc menu:
+  the PauseScreen of the EscapeState (above), or the FloatingPauseScreen,
+  the Esc menu that does not pause (confirmed live [0x6b1d2c23]: opening
+  Esc in town shows it; its visible flag follows the menu). The root's ctor
+  makes it (`create_floating_pause_screen` 0x11c1150, ctor 0x316300, vtable
+  0x3468fb8), a child of the HUD container (UI root +0x3B8, named "HUD"),
+  and keeps it at UI root **+0xB58**;
+- a window in the middle, or windows on both sides. A window is a visible
+  child of the UI root with flag `0x40000` (live [0x6b1d2c23]: the inventory,
+  stash, skill panel, NPCBuyWindow, the NPC dialogue `0x3528948`, the quest
+  reward window `0x3622088`, WorldScreen, the passive tree `0x35a3e98`; not the HUD's containers, not item
+  tooltips), except `+0x840` `world_overlay`, the world's own full-view
+  control (always visible). Its side is where its middle is: left of 40% of
+  the view's width, right of 60%, else the middle.
+- Its width in view fractions: position `+0x100` and size `+0x270` (Control
+  vslots 18/19 read it) times scale `+0x118`, over the view's width in the
+  control's units: the root's width (2560, BaseResolution) for modes 1 and 3,
+  the root's height times the aspect for mode 2 (most panels: their units
+  are the height's).
+
+The game's own rule for its large map (`full_view_panel_open` 0x11a4610):
+a list of full-view panels (+0x770, +0x778, +0x7B0..+0x7C8, +0x9D8, +0x728);
+while one is open, 0x11a4c10 sets flag 0x1000 on the large map (+0x808 ->
++0x368). Side panels in +0x710/+0x718 shrink +0x808 to the free area
+between them (0x1058490 lays it out); the NPCBuyWindow is in neither slot.
 
 ## PoE 1 comparison
 
@@ -209,9 +242,9 @@ InGameState vslot 17 / +0x308.
 3. Screen mapping: compare `abs * scale(mode) (+ viewport left/top)` with a
    known on-screen control (e.g. the flask bar) at two resolutions; read
    `g_ui_viewport_rect`, `g_ui_scale_*`, byte 0x4bbd4e4.
-4. Which flag means "takes mouse input" (PoE 1 0x80000) and "panel" (0x40000).
-5. Escape menu: EscapeState on the stack while Esc menu is shown.
-6. Hovered item / tooltip: find the ItemPopup owner (UI root member) and its
-   item pointer; NPC dialog, map device, world map panels: unidentified.
+4. Which flag means "takes mouse input" (PoE 1 0x80000). 0x40000 is on the
+   windows and not on the HUD (live, "What covers the view").
+5. Hovered item / tooltip: find the ItemPopup owner (UI root member) and its
+   item pointer; map device: unidentified.
 
 The layouts are in [re/types.h](../../re/types.h), the source of truth for types.

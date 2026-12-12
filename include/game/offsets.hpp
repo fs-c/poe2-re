@@ -190,8 +190,15 @@ inline constexpr int kCellsPerTile = 23;
 inline constexpr std::uint32_t kUiChildren = 0x10;  // begin, end at +0x18
 inline constexpr std::uint32_t kUiName = 0x98;      // std::wstring
 inline constexpr std::uint32_t kUiParent = 0xB8;
+inline constexpr std::uint32_t kUiPosition = 0x100;  // float x, y: from the parent, UI units
+inline constexpr std::uint32_t kUiScale = 0x118;     // float
+inline constexpr std::uint32_t kUiSize = 0x270;      // float w, h: UI units (Control vslots 18/19)
+inline constexpr std::uint32_t kUiScaleMode = 0x172; // u8: 1 xx, 2 yy, 3 xy, else 1
 inline constexpr std::uint32_t kUiFlags = 0x168;
 inline constexpr std::uint32_t kUiFlagVisible = 0x800;
+// A window: set on the side panels and the vendor's NPCBuyWindow, not on the
+// HUD's containers (guess, from a live capture [0x6b1d2c23]; PoE 1's "panel").
+inline constexpr std::uint32_t kUiFlagPanel = 0x40000;
 // UserInterface_MouseAndKeyboard (the in-game UI root): the two open side
 // panels (left/right, guess), and the panels it holds (ui.md).
 inline constexpr std::uint32_t kUiRootOpenPanels = 0x710;  // left, right (the inventory's)
@@ -200,6 +207,12 @@ inline constexpr std::uint32_t kUiRootStash = 0x750;      // the stash panel (co
 inline constexpr std::uint32_t kUiRootPassiveTree = 0x770;  // the passive tree (confirmed live)
 inline constexpr std::uint32_t kUiRootCharacter = 0x780;    // the character panel (confirmed live)
 inline constexpr std::uint32_t kUiRootWorldMap = 0x7C8;     // WorldScreen, the map menu (confirmed live)
+// "world_overlay": the world's own control, over the whole view, always
+// visible (confirmed: the ctor names it [0x6b1d2c23]; live, flag 0x40000)
+inline constexpr std::uint32_t kUiRootWorldOverlay = 0x840;
+// FloatingPauseScreen: the Esc menu that does not pause, a child of the HUD
+// container (+0x3B8) (confirmed: the root's ctor stores it [0x6b1d2c23])
+inline constexpr std::uint32_t kUiRootFloatingPauseScreen = 0xB58;
 inline constexpr std::uint32_t kUiRootPanelsBegin = 0x748;
 inline constexpr std::uint32_t kUiRootPanelsEnd = 0xB18;  // inclusive
 

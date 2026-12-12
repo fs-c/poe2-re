@@ -5,6 +5,7 @@
 #include "game/memory.hpp"
 #include "game/offsets.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 
@@ -44,18 +45,25 @@ bool CameraView::project(float x, float y, float z, float dw, float dh, float* s
 }
 
 const Scene& Reader::update(bool want_map) {
+    read_scene(want_map);
+    // Why it is not readable, logged as it changes.
+    const std::string why = scene_.ok ? std::string() : scene_.why;
+    if (why != logged_why_) {
+        logged_why_ = why;
+        auto e = events().event("scene");
+        e.add("ok", scene_.ok).add("why", why);
+        events().write(std::move(e));
+    }
+    return scene_;
+}
+
+const Scene& Reader::read_scene(bool want_map) {
     Scene& s = scene_;
     s.ok = false;
     // The offsets are of one build: another is not read at all.
     if (image().timestamp != o::kBuild) {
         s.why = std::format("the game is build 0x{:08x}, the offsets are of 0x{:08x}",
                             image().timestamp, o::kBuild);
-        if (!logged_refusal_) {
-            logged_refusal_ = true;
-            auto e = events().event("scene");
-            e.add("ok", false).add("why", s.why);
-            events().write(std::move(e));
-        }
         return s;
     }
     const Roots r = read_roots();
@@ -104,13 +112,10 @@ const Scene& Reader::update(bool want_map) {
     s.camera.width = static_cast<float>(*cw);
     s.camera.height = static_cast<float>(*ch);
 
-    // Another state over the in-game one (a loading screen), the Esc menu,
-    // the world map or the passive tree covers the view.
-    const uintptr_t stack_end = read_ptr(r.the_game + o::kTheGameStackEnd);
-    const uintptr_t top = stack_end != 0 ? read_ptr(stack_end - o::kSharedPtrSize) : 0;
-    s.full_screen_panel = top != r.in_game || control_visible(pause_screen(r.the_game)) ||
-                          control_visible(read_ptr(r.ui_root + o::kUiRootWorldMap)) ||
-                          control_visible(read_ptr(r.ui_root + o::kUiRootPassiveTree));
+    if (!read_cover(r)) {
+        s.why = "the UI root's geometry is not as expected";
+        return s;
+    }
 
     log_action(r.player);
     if (want_map) {
@@ -223,6 +228,86 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
         }
     }
     scene_.marks = std::move(marks);
+}
+
+bool Reader::read_cover(const Roots& r) {
+    // The root is the base resolution (mode 3, UI units of the whole view).
+    const auto root_w = read<float>(r.ui_root + o::kUiSize);
+    const auto root_h = read<float>(r.ui_root + o::kUiSize + 4);
+    if (!root_w || !root_h || *root_w <= 0.0f || *root_h <= 0.0f ||
+        read<std::uint8_t>(r.ui_root + o::kUiScaleMode).value_or(0) != 3 ||
+        read<float>(r.ui_root + o::kUiScale).value_or(0.0f) != 1.0f ||
+        read<float>(r.ui_root + o::kUiPosition).value_or(1.0f) != 0.0f) {
+        return false;
+    }
+    const float aspect = scene_.camera.width / scene_.camera.height;
+
+    // The windows on the root (ui.md "What covers the view"): which part of
+    // the view's width each takes, as a fraction.
+    struct Window {
+        uintptr_t control;
+        float x0, x1;
+        char side;  // 'l', 'c', 'r': where its middle is
+    };
+    std::vector<Window> windows;
+    const uintptr_t world_overlay = read_ptr(r.ui_root + o::kUiRootWorldOverlay);
+    if (world_overlay == 0) {
+        return false;
+    }
+    for (const uintptr_t c : ptr_vector(r.ui_root + o::kUiChildren, 1024)) {
+        const std::uint32_t flags = read<std::uint32_t>(c + o::kUiFlags).value_or(0);
+        if (c == world_overlay || (flags & o::kUiFlagVisible) == 0 ||
+            (flags & o::kUiFlagPanel) == 0) {
+            continue;
+        }
+        const float x = read<float>(c + o::kUiPosition).value_or(0.0f);
+        const float w = read<float>(c + o::kUiSize).value_or(0.0f);
+        const float scale = read<float>(c + o::kUiScale).value_or(1.0f);
+        if (w <= 0.0f) {
+            continue;
+        }
+        // The view's width in the control's units: mode 2 scales both axes by
+        // the height (get_scale_for_mode), 1 and 3 the width by the width.
+        const std::uint8_t mode = read<std::uint8_t>(c + o::kUiScaleMode).value_or(0);
+        const float view_w = mode == 2 ? *root_h * aspect
+                             : mode == 1 || mode == 3 ? *root_w
+                                                      : scene_.camera.width;
+        Window win{c, x * scale / view_w, (x + w) * scale / view_w, 'c'};
+        const float mid = (win.x0 + win.x1) / 2;
+        win.side = mid < 0.4f ? 'l' : mid > 0.6f ? 'r' : 'c';
+        windows.push_back(win);
+    }
+
+    const uintptr_t stack_end = read_ptr(r.the_game + o::kTheGameStackEnd);
+    const uintptr_t top = stack_end != 0 ? read_ptr(stack_end - o::kSharedPtrSize) : 0;
+    const auto on = [&](char side) {
+        return std::ranges::any_of(windows, [&](const Window& w) { return w.side == side; });
+    };
+    std::string& cover = scene_.cover;
+    cover = top != r.in_game                                         ? "another state"
+            : control_visible(pause_screen(r.the_game))              ? "the Esc menu"
+            : control_visible(read_ptr(r.ui_root + o::kUiRootFloatingPauseScreen))
+                ? "the Esc menu (floating)"
+            : on('c')               ? "a window in the middle"
+            : on('l') && on('r')    ? "windows on both sides"
+                                    : "";
+
+    // Logged as it changes, with the windows it saw.
+    std::string seen = "[";
+    for (const Window& w : windows) {
+        seen += std::format("{}{{\"vt\":\"0x{:x}\",\"name\":", seen.size() > 1 ? "," : "",
+                            vt_rva(w.control));
+        json_string(seen, read_wstring(w.control + o::kUiName, 64).value_or("?"));
+        seen += std::format(",\"side\":\"{}\",\"x\":[{:.2f},{:.2f}]}}", w.side, w.x0, w.x1);
+    }
+    seen += "]";
+    if (cover + seen != logged_cover_) {
+        logged_cover_ = cover + seen;
+        auto e = events().event("cover");
+        e.add("by", cover).raw("windows", seen);
+        events().write(std::move(e));
+    }
+    return true;
 }
 
 void Reader::log_action(uintptr_t player) {

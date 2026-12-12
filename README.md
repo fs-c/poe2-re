@@ -57,8 +57,11 @@ the map tab's look view has each layout's look and contrast (a dark halo
 under walls, marks and labels, two-tone dashed walls, a pulse), its marks view
 each kind of mark's (`monster`, `monster asleep`, `player`, or a MinimapIcons Id): shown,
 icon, colour, size, label and its text (`src/ui/marks.cpp`). What it shows is read once a frame
-(`src/game/scene.cpp`), which also logs an `area` event on every area change
-and an `action` event whenever the player's action changes.
+(`src/game/scene.cpp`), which also logs an `area` event on every area change,
+an `action` event whenever the player's action changes, a `scene` event when
+it stops (or starts again) being readable, and a `cover` event when what
+covers the view changes: the map hides under an Esc menu, a window in the
+middle, or windows on both sides (docs/game/ui.md, "What covers the view").
 
 The loader finds the game as `PathOfExileSteam.exe` (or `PathOfExile.exe`)
 running from a `Path of Exile 2` directory: PoE 1 ships executables of the

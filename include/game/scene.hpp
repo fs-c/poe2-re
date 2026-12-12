@@ -80,9 +80,9 @@ struct Scene {
     float player_y = 0.0f;
     float player_z = 0.0f;  // world, Render+0x1B0
     CameraView camera;
-    // A panel over the whole view is open (the passive tree): a map would be
-    // in its way.
-    bool full_screen_panel = false;
+    // What of the game's covers the view ("" when nothing does): a map would
+    // be in its way (Reader::read_cover).
+    std::string cover;
 
     // Read only while wanted (Reader::update): the walk grid (a new object
     // when it changed) and the marks.
@@ -100,9 +100,13 @@ class Reader {
     [[nodiscard]] const Scene& scene() const { return scene_; }
 
    private:
+    const Scene& read_scene(bool want_map);
     void read_walk(std::uintptr_t world);
     void read_marks(std::uintptr_t world, std::uintptr_t player);
     void log_action(std::uintptr_t player);
+    // Scene::cover (docs/game/ui.md "What covers the view"); false when the
+    // UI root is not as expected.
+    bool read_cover(const Roots& r);
 
     Scene scene_;
     ComponentIndex index_;
@@ -110,8 +114,9 @@ class Reader {
     double marks_at_ = -1e9;
     std::uintptr_t last_action_ = 0;
     std::uint16_t last_skill_ = 0;
-    bool logged_refusal_ = false;
+    std::string logged_why_;  // the last "scene" event's
     bool logged_no_rarity_ = false;  // in this area
+    std::string logged_cover_;       // the last "cover" event's
 };
 
 }  // namespace poe2::game
