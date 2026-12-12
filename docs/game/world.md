@@ -139,7 +139,7 @@ offsets `RenderType+0x130` and `Render+0x1A0` (vec3).
 |---|---|---|---|
 | +0x130 | RenderType* | static data | confirmed: ctor |
 | +0x1A0 | float x3 | position offset | confirmed: added in 0x19a0f90 |
-| +0x1B0 | float | world z (height) used for the model | confirmed read; writer not found |
+| +0x1B0 | float | world z (height) used for the model | confirmed read; writer not found; 0 on monsters (live) |
 | +0x1C0 | float x3 | (bounds/size, guess) | ctor zero vec3 |
 
 PoE 1 had world xy at Render+0x120: not so here (use Positioned).
@@ -261,7 +261,10 @@ PoE 2: controller at InGameState+0x328, matrices at controller+0xA0+(0x1F0/0x170
    check +0x260/+0x264 equal the client size. Check the sign of z (try both if off).
 4. Which walk layers are filled (layer 2/3 at +0x100/+0x118?) and what values a
    door's blockage writes (PoE 1 TriggerableBlockage).
-5. Render+0x1B0 equals `Positioned::get_world_z` for a standing monster.
+5. Render+0x1B0 equals `Positioned::get_world_z` for a standing monster:
+   no (live [0x6b1d2c23]: monsters' read 0 where the terrain is not; the
+   player's matches). For an entity's height use the terrain's
+   (`TileMap::get_height_at_world`, as get_world_z and the map's icons do).
 6. MinimapIcon +0x38 hidden flag.
 
 The layouts are in [re/types.h](../../re/types.h), the source of truth for types.

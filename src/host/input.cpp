@@ -1,5 +1,6 @@
 #include "parts.hpp"
 
+#include "game/game_map.hpp"
 #include "ui/panel.hpp"
 
 #include "base/event_log.hpp"
@@ -166,6 +167,11 @@ LRESULT CALLBACK overlay_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
         ReleaseCapture();
     }
     if ((t.over_ui && mouse) || t.typing) {
+        return 0;
+    }
+    // Ctrl+wheel zooms the game's map while one is drawn.
+    if (msg == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(wparam) & MK_CONTROL) != 0 &&
+        poe2::game::map_zoom_wheel(GET_WHEEL_DELTA_WPARAM(wparam))) {
         return 0;
     }
     return pass_on(hwnd, msg, wparam, lparam);

@@ -219,9 +219,6 @@ inline constexpr std::uint32_t kUiSize = 0x270;      // float w, h: UI units (Co
 inline constexpr std::uint32_t kUiScaleMode = 0x172; // u8: 1 xx, 2 yy, 3 xy, else 1
 inline constexpr std::uint32_t kUiFlags = 0x168;
 inline constexpr std::uint32_t kUiFlagVisible = 0x800;
-// A window: set on the side panels and the vendor's NPCBuyWindow, not on the
-// HUD's containers (guess, from a live capture [0x6b1d2c23]; PoE 1's "panel").
-inline constexpr std::uint32_t kUiFlagPanel = 0x40000;
 // UserInterface_MouseAndKeyboard (the in-game UI root): the two open side
 // panels (left/right, guess), and the panels it holds (ui.md).
 inline constexpr std::uint32_t kUiRootOpenPanels = 0x710;  // left, right (the inventory's)
@@ -230,14 +227,139 @@ inline constexpr std::uint32_t kUiRootStash = 0x750;      // the stash panel (co
 inline constexpr std::uint32_t kUiRootPassiveTree = 0x770;  // the passive tree (confirmed live)
 inline constexpr std::uint32_t kUiRootCharacter = 0x780;    // the character panel (confirmed live)
 inline constexpr std::uint32_t kUiRootWorldMap = 0x7C8;     // WorldScreen, the map menu (confirmed live)
-// "world_overlay": the world's own control, over the whole view, always
-// visible (confirmed: the ctor names it [0x6b1d2c23]; live, flag 0x40000)
-inline constexpr std::uint32_t kUiRootWorldOverlay = 0x840;
-// FloatingPauseScreen: the Esc menu that does not pause, a child of the HUD
-// container (+0x3B8) (confirmed: the root's ctor stores it [0x6b1d2c23])
-inline constexpr std::uint32_t kUiRootFloatingPauseScreen = 0xB58;
 inline constexpr std::uint32_t kUiRootPanelsBegin = 0x748;
 inline constexpr std::uint32_t kUiRootPanelsEnd = 0xB18;  // inclusive
+
+// ---- Rendering (rendering.md) ----------------------------------------------
+
+// Function entries: the pattern is the function's first bytes.
+// maybe_UI::Draw2D::get: the UI 2D renderer, {vtable, impl*}.
+inline constexpr std::string_view kDraw2DGetAob =
+    "48 89 5C 24 10 57 48 83 EC 30 33 DB 65 48 8B 04 25 ?? ?? ?? ?? B9 14 00 00 00 48 8B 00 "
+    "8B 0C 01 39 0D ?? ?? ?? ?? 0F 8E ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 3D "
+    "?? ?? ?? ?? FF 0F 85 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 89 05 ?? ?? ?? ?? 48 C7 44 24 "
+    "20 C8 0E 00 00";
+// maybe_UI::Draw2D::alloc_vertices(Draw2D*, n): n 40-byte vertices in the
+// vertex stream (null on failure); the caller records command 3 with n.
+inline constexpr std::string_view kDraw2DAllocVerticesAob =
+    "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 48 8B 79 08";
+// command_arena_alloc(list, bytes): a command appended to a list.
+inline constexpr std::string_view kCommandArenaAllocAob =
+    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 59 08 48 8D 7A 08";
+// The brush's vertex colour (+0x14) from its colours +0 and +0xC (0x2bcf800).
+inline constexpr std::string_view kBrushUpdateAob =
+    "48 83 EC 28 4C 8B D9 8B 09 83 F9 FF 75 ?? 41 39 4B 0C";
+// g_ui_brush, the brush most UI code draws with: `lea rcx, [g_ui_brush]; call`
+// (disp at kGlobalDisp, kGlobalInsnLen long, as the globals above).
+inline constexpr std::string_view kUiBrushAob = "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 83 C7 08";
+
+// The Draw2D singleton: its impl at +8 (0xEC8 bytes).
+inline constexpr std::uint32_t kDraw2DImpl = 0x08;
+inline constexpr std::uint32_t kDraw2DLists = 0xEB0;      // Draw2DCommandList*[2]
+inline constexpr std::uint32_t kDraw2DListIndex = 0xEC0;  // i32, -1 outside the UIRender task
+inline constexpr std::uint32_t kUiVertexSize = 40;
+inline constexpr std::uint32_t kCommandDraw = 3;  // +4 u32 vertex count
+// The scope every UI drawing is in (ControlManager's render 0x2bd97b0, the
+// UIRender task's list 0): command 10, the draw context's begin(&g_ui_brush,
+// float2 scale), command 7 (the target rect), ..., its end(), command 11.
+inline constexpr std::uint32_t kCommandScopeBegin = 10;
+inline constexpr std::uint32_t kCommandScopeEnd = 11;
+inline constexpr std::uint32_t kCommandTarget = 7;  // i32 rect at +4, u8 at +0x14: 0 the default
+inline constexpr std::uint32_t kCommandTargetSize = 24;
+
+// The brush: colours at +0 and +0xC (ARGB), what goes into a vertex: the
+// colour at +0x14, a float at +0x18.
+inline constexpr std::uint32_t kBrushColour = 0x0C;
+inline constexpr std::uint32_t kBrushVertexColour = 0x14;
+inline constexpr std::uint32_t kBrushVertexParam = 0x18;
+// The draw context, in the same draw state as the brush (g_ui_brush +0xF0):
+// vslot 1 begin(draw state*, float2 scale packed in a u64), vslot 2 end().
+inline constexpr std::uint32_t kBrushDrawContext = 0xF0;
+inline constexpr std::uint32_t kDrawContextBegin = 1;
+inline constexpr std::uint32_t kDrawContextEnd = 2;
+// What begin keeps and end clears (draw state*, scale): a scope opened inside
+// the game's (a control's draw) restores them after its end.
+inline constexpr std::uint32_t kDrawContextKept = 0xF8;  // 2 u64
+
+// The maps: UI root vslot 159 returns +0x808; on it the large map and the
+// corner minimap, each a MapView. MapView+0x308: vector of 28-byte icons
+// {u32 MinimapIcons row, float3 world (z the height, positive up), float
+// pixels, u8 clipped to the map, u8 ignores visibility (+0x15), i32 1 always
+// drawn / 2 hidden (+0x18)}.
+inline constexpr std::uint32_t kUiRootMaps = 0x808;
+inline constexpr std::uint32_t kMapsLarge = 0x368;
+inline constexpr std::uint32_t kMapsCorner = 0x370;
+inline constexpr std::uint32_t kMapViewIcons = 0x308;  // begin, end +8, capacity +0x10
+inline constexpr std::uint32_t kMapIconSize = 28;
+inline constexpr std::uint32_t kMapIconSeeAll = 0x15;
+// MapView::draw (MapView vslot 47) and what it leaves for the projection of
+// its labels (MapView::draw 0x1a1d9b5..0x1a1e42c): the centre it used
+// (float3), the pixel origin (+0x350 plus +0x358, float2 each), the zoom
+// and the 4x4 row-major matrix: rel = world - (cx, cy, -cz), world z negative
+// up as Positioned::get_world_z (cz the height there, positive up); p = rel * M
+// (row vector, w 0) * zoom * viewport_h * kMapScale; pixel = origin +
+// (p.x * viewport_w, p.y * viewport_h).
+// The label offsets are the control's own pixels: on screen they are at
+// Control::get_absolute_position (UI units) through ui_rect_to_screen.
+inline constexpr std::string_view kControlAbsolutePositionAob =
+    "48 89 5C 24 10 57 48 83 EC 20 48 8B D9 48 8B FA 48 8B 89 B8 00 00 00";
+inline constexpr std::string_view kControlUiRectToScreenAob =
+    "40 53 48 83 EC 20 48 8B 81 90 00 00 00 49 8B D8 4C 8B DA 48 85 C0 74 ?? F3 0F 10 91 18 01 00 00";
+inline constexpr std::uint32_t kMapViewDrawSlot = 47;
+inline constexpr std::uint32_t kMapViewCentre = 0x328;
+inline constexpr std::uint32_t kMapViewOrigin = 0x350;
+inline constexpr std::uint32_t kMapViewOriginOffset = 0x358;
+inline constexpr std::uint32_t kMapViewIconSizes = 0x362;  // u8: row +8 sizes, else +0xC
+inline constexpr std::uint32_t kMapViewZoom = 0x394;
+inline constexpr std::uint32_t kMapViewMatrix = 0x3C8;
+inline constexpr float kMapScale = 0.0003f * 0.25f;
+// dat_get_MinimapIcons_loaded(resource** out): the table's resource (a
+// reference kept: +0x3C count), loaded. Its call in MapView::draw (E8 rel32).
+inline constexpr std::string_view kMinimapIconsGetSiteAob =
+    "E8 ?? ?? ?? ?? 90 49 8B 8C 24 08 03 00 00 49 3B 8C 24 10 03 00 00";
+inline constexpr std::uint32_t kCallDisp = 1;
+inline constexpr std::uint32_t kCallLen = 5;
+// A .dat row reference's resource: +0x28 the table, whose rows begin at +0
+// and end at +8 (add_icon: row index = (row - begin) / 42); MinimapIcons rows
+// are 42 bytes, the Id (wchar_t*) first, the icon's pixels on the maps as
+// i32 at +8 (MapView+0x362 set) or +0xC.
+inline constexpr std::uint32_t kDatResourceTable = 0x28;
+inline constexpr std::uint32_t kMinimapIconsRowSize = 42;
+inline constexpr std::uint32_t kMinimapIconsLargePixels = 0x08;  // i32
+inline constexpr std::uint32_t kMinimapIconsCornerPixels = 0x0C;
+// The icon vector's grow (std::vector<28-byte>::_Emplace_reallocate(vector*,
+// where, const entry*)), by its call in add_icon (lea r8, [rsp+20h]; lea rcx,
+// [rbx+308h]; call: disp at 13, 17 long).
+inline constexpr std::string_view kMapIconsGrowSiteAob =
+    "4C 8D 44 24 20 48 8D 8B 08 03 00 00 E8 ?? ?? ?? ??";
+inline constexpr std::uint32_t kMapIconsGrowSiteDisp = 13;
+inline constexpr std::uint32_t kMapIconsGrowSiteLen = 17;
+// Terrain::TileMap::get_height_at_world(TileMap*, float world[2]) -> float
+// (the height, positive up: Positioned::get_world_z is minus it), by its call
+// in get_world_z (E8 rel32). The TileMap is the world's (+0x940).
+inline constexpr std::string_view kHeightAtWorldSiteAob =
+    "E8 ?? ?? ?? ?? 0F 57 05 ?? ?? ?? ?? 48 8B 5C 24 30 48 83 C4 20 5F C3 0F 28";
+// g_ui_viewport_rect: i32 {left, top, right, bottom} px. The site reads its
+// bottom (mov eax, [rip+d]: disp at 2, 6 long).
+inline constexpr std::string_view kViewportRectAob =
+    "8B 05 ?? ?? ?? ?? 2B 05 ?? ?? ?? ?? 0F 57 E4 F3 48 0F 2A E0 F3 0F 59 25";
+inline constexpr std::uint32_t kViewportRectSiteDisp = 2;
+inline constexpr std::uint32_t kViewportRectSiteLen = 6;
+inline constexpr std::uint32_t kViewportRectSiteField = 0x0C;
+// The Minimap object (InGameState+0x5A0, world.md's MinimapVisibility) and
+// its reveals: minimap_visibility_flush_reveals(minimap, render context)
+// and minimap_visibility_render_reveal(minimap, context, float4*
+// {x, y, radius, 0} tiles, radius): one reveal into the GPU texture only.
+// The flush by its call in maybe_InGameState::render_minimap (E8 rel32): its
+// own first bytes are a hook's while an overlay is switched to another.
+inline constexpr std::string_view kFlushRevealsSiteAob =
+    "E8 ?? ?? ?? ?? 80 BB 18 03 00 00 00 0F 84 ?? ?? ?? ?? 48 8B 9B 08 03 00 00";
+inline constexpr std::string_view kRenderRevealAob =
+    "48 8B C4 4C 89 40 18 48 89 50 10 55 53 56 57 41 54 41 55 41 56 41 57 48 8D A8 68 F4 FF FF";
+inline constexpr std::uint32_t kMinimapReady = 0x40;   // flush does nothing while 0
+inline constexpr std::uint32_t kMinimapTiles = 0x08;   // i32 cols, rows
+inline constexpr std::uint32_t kMinimapFlags = 0x60;   // u8 x3: walkable revealed, all, reset
+inline constexpr std::uint32_t kMinimapBounded = 0xA8; // u8: a revealed bound is pending
 
 // ---- Inventories (character.md)
 // ---------------------------------------------------
@@ -266,6 +388,7 @@ inline constexpr std::uint32_t kVtPlayer = 0x3933c80;  // Game::Components::Clie
 inline constexpr std::uint32_t kVtStatsComponent = 0x3abd770;  // Game::Components::ClientInternalStats::vftable
 inline constexpr std::uint32_t kVtStatContainer = 0x3b49db8;  // maybe_StatContainer::vftable
 inline constexpr std::uint32_t kVtStatOverlay = 0x3b49568;  // maybe_StatOverlay::vftable
+inline constexpr std::uint32_t kVtMapView = 0x393c470;  // UI::Controls::InGame::MapView::vftable
 // clang-format on
 
 }  // namespace poe2::game::off

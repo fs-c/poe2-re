@@ -8,10 +8,12 @@
 //   present.cpp     the Present and ResizeBuffers hooks: the ImGui frame
 //   dx11.cpp        drawing it with D3D11
 //   dx12.cpp        drawing it with D3D12 (the game's command queue found)
-//   input.cpp       the game window's subclass: input to ImGui
+//   input.cpp       the game window's subclass: input to ImGui, Ctrl+wheel to the game's map
+//   game_map_hook.cpp  the game map's hooks (game/game_map.hpp)
 //
 // Threads: the loader's remote threads (prepare, start, uninstall), the
-// game's render thread (Present), its window thread (the window procedure).
+// game's render thread (Present), its window thread (the window procedure),
+// its render tasks on Job2 workers (the game map's hooks).
 
 #include "base/event_log.hpp"
 #include "host/crash.hpp"
@@ -161,6 +163,14 @@ void dx12_after_fault();
 // Drains the queue and lets go of the back buffers (before a resize).
 void dx12_drop_buffers();
 void dx12_shutdown();
+
+// ---- game_map_hook.cpp -----------------------------------------------------
+
+// The minimap's reveal flush and MapView::draw, planned as hooks for the
+// game map (logged; left out when the game is another build).
+void hook_game_map();
+// Once no thread is in a hook: what the game map changed in the game put back.
+void game_map_unload();
 
 // ---- input.cpp -------------------------------------------------------------
 

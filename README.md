@@ -44,31 +44,22 @@ tools/deploy.sh exe            # is the guest's game still the build in samples/
 outlives the SSH session); starting another one replaces it: the old one
 unloads its DLL first. A build is copied in beside the running one as
 `poe2-load-<hash>.exe` and `poe2-inproc-<hash>.dll`, so a switch is one unload
-and one load (about 0.2 s). F10 shows and hides the panel.
+and one load (about 0.2 s). F10 shows and hides the panel (its window
+position saved with ImGui's in `%APPDATA%\poe2-re\imgui.ini`).
 
-F11 shows the area map (`src/ui/map.cpp`, after poe-re's): the walls and ground
-of the walk grid, the player, monsters (filled awake, hollow asleep), exits,
-everything with a minimap icon, by its icon's name, and what has none but can
-be opened or used: chests not opened, by the name in their metadata path and
-their rarity (coloured as monsters' are), and other interactables, by name. What the game's
-minimap has not revealed yet is drawn dimmer. The game holds only what is near
-the player, so the map remembers marks once it lets them go: exits and POIs
-stay until the player comes back near and finds them gone, monsters and other
-players show greyed where they were last seen, fading out over a minute. Shift+F11 switches it
-between a window and an overlay over the whole screen, drawn as the game
-draws the ground about the player. It is click-through unless Ctrl is held:
-then drag pans, the wheel zooms, double-click follows the player again. Its
-options are in the panel, saved with ImGui's in `%APPDATA%\poe2-re\imgui.ini`:
-the map tab's look view has each layout's look, contrast (a dark halo
-under walls, marks and labels, two-tone dashed walls, a pulse) and memory
-(how dim the unexplored, how strong the last seen), its marks view
-each kind of mark's (`monster`, `monster asleep`, `player`, a MinimapIcons Id, a chest's metadata name by rarity, or an interactable's metadata name): shown,
-icon, colour, size, label and its text (`src/ui/marks.cpp`). What it shows is read once a frame
-(`src/game/scene.cpp`), which also logs an `area` event on every area change,
-an `action` event whenever the player's action changes, a `scene` event when
-it stops (or starts again) being readable, and a `cover` event when what
-covers the view changes: the map hides under an Esc menu, a window in the
-middle, or windows on both sides (docs/game/ui.md, "What covers the view").
+The game's own map gets more on it (`src/game/game_map.cpp`, drawn with the
+game's renderer, under its windows): ground not explored yet shows dimmed
+instead of hidden (the game still counts it as unexplored); the game's icons
+(exits, waypoints, NPCs, ...) show over it too; and on the large map,
+monsters by rarity (dots, a unique a gem; dimmer asleep, fading where last
+seen), chests not opened by rarity and other things to use (a ring). The
+game holds only what is near the player, so marks are remembered once it
+lets them go: icons and chests until the player comes back near and finds
+them gone, monsters for a minute. Ctrl+wheel zooms the map drawn last (the
+large one when open), out past the game's own zoom. What it shows is read
+on the Present thread (`src/game/scene.cpp`), which also logs an `area`
+event on every area change, an `action` event whenever the player's action
+changes and a `scene` event when it stops (or starts again) being readable.
 
 The loader finds the game as `PathOfExileSteam.exe` (or `PathOfExile.exe`)
 running from a `Path of Exile 2` directory: PoE 1 ships executables of the

@@ -187,8 +187,9 @@ child)) appends a child.
 
 ## What covers the view
 
-The overlay's map hides under what covers the view (`Reader::read_cover`,
-logged as a `cover` event each time it changes):
+What covers the view (the overlay's first map, drawn with ImGui, hid under
+it; that map is gone, the game's own map is under the game's windows
+anyway):
 
 - another state over the InGameState (a loading screen), or an Esc menu:
   the PauseScreen of the EscapeState (above), or the FloatingPauseScreen,

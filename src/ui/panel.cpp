@@ -4,7 +4,6 @@
 #include "game/image.hpp"
 #include "host/overlay.hpp"
 #include "host/parts.hpp"
-#include "ui/map.hpp"
 
 #include "imgui.h"
 
@@ -94,16 +93,11 @@ void draw_panel(const game::Scene& scene) {
             status_tab(scene);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("map")) {
-            map_options(scene);
-            ImGui::EndTabItem();
-        }
         ImGui::EndTabBar();
     }
     ImGui::Spacing();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("F10 this panel · F11 the map · Shift+F11 its layout · "
-                       "Ctrl on the map to pan and zoom");
+    ImGui::TextWrapped("F10 this panel · Ctrl+wheel zooms the game's map");
     ImGui::PopStyleColor();
     ImGui::End();
 }
@@ -111,7 +105,6 @@ void draw_panel(const game::Scene& scene) {
 }  // namespace
 
 void install_settings() {
-    map_install_settings();
     static const std::string path = ini_path();
     ImGui::GetIO().IniFilename = path.empty() ? nullptr : path.c_str();
     auto e = poe2::overlay::host_event("settings", !path.empty());
@@ -120,21 +113,13 @@ void install_settings() {
 }
 
 bool visible() {
-    return g_panel || map_shown();
+    return g_panel;
 }
 
 void draw(const game::Scene& scene) {
     if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) {
         g_panel = !g_panel;
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
-        if (ImGui::GetIO().KeyShift) {
-            map_switch_layout();
-        } else {
-            map_toggle();
-        }
-    }
-    draw_map(scene);
     if (g_panel) {
         draw_panel(scene);
     }

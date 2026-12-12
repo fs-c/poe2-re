@@ -10,6 +10,7 @@ What we know about `PathOfExileSteam.exe`, by subsystem. Each file says how its 
 | [data.md](data.md) | Resources, `.dat` tables, the file system, stats |
 | [actions.md](actions.md) | Input to action to packet, Actor, skills in use, the network session |
 | [ui.md](ui.md) | UI controls, the UI root, panels, UI to screen coordinates |
+| [rendering.md](rendering.md) | The UI's 2D draw list, how a frame's UI is drawn, the map's draw, what is left of debug drawing |
 | [character.md](character.md) | Life pools, buffs, items and inventories, skills, the Player component |
 
 ## The binary

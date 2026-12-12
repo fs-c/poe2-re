@@ -1,7 +1,9 @@
-- map uncover range is a conservative guess, should be improved
-- investigate hooking into game rendering to draw our stuff; could make integration look like "native+"
+- the game's map (`src/game/game_map.cpp`): monsters, chests by rarity and interactables drawn, the game's icons shown over the unexplored, unexplored ground shown, Ctrl+wheel zoom
+    - marks only on the large map: the corner minimap would need them clipped to it
+    - the zoom factor is not saved (back to the game's on every load)
+    - rendering.md "To check live" 1: which threads run beside the UIRender task (the game map reads the game's memory there)
 - we have a temporary strongbox probe right now (`src/game/strongbox_probe.cpp`, called from `Reader::read_marks`), when the next strongbox is encountered:
-    - with the map shown (the probe runs only while marks are read), open it and fight its encounter to the end; passing a finished one helps too
+    - open it and fight its encounter to the end; passing a finished one helps too
     - `tools/deploy.sh pull`, then read the `strongbox` events (first sight: path, entity map, each component's first 0x180 bytes), `strongbox_change` (changed u32 words, at most 1/s per component) and `strongbox_map` (moved between maps, gone)
     - find what tells its three states apart: ready, encounter in progress (clicked, its monsters alive), done (they are dead; the game hides its icon). Leads: MinimapIcon +0x38 (guessed "hidden"), a StateMachine component, Chest +0x168/+0x169. Confirm in IDA, persist (database, `docs/game/`)
-    - read the state into `Mark`, make each state its own kind in the marks view (e.g. `Strongbox`, `Strongbox (encounter)`, `Strongbox (done)`), then remove the probe
+    - read the state into `Mark`, show each state on the game's map (e.g. the encounter running, done), then remove the probe
