@@ -7,7 +7,6 @@
 // the player's action changes (what it does, as it does it).
 
 #include "game/access.hpp"
-#include "game/strongbox_probe.hpp"
 
 #include <cstdint>
 #include <string>
@@ -17,7 +16,8 @@
 namespace poe2::game {
 
 enum class MarkKind : std::uint8_t {
-    Icon,     // with a MinimapIcon (exits, waypoints, NPCs, ...)
+    Icon,       // with a MinimapIcon the game shows (exits, waypoints, NPCs, ...)
+    Strongbox,  // its icon while the game shows it, and its encounter's state
     Monster,  // hostile and alive
     // Without a MinimapIcon (docs/game/entities.md "Chest", "Targetable"):
     Chest,         // a Chest not opened
@@ -28,6 +28,11 @@ enum class MarkKind : std::uint8_t {
 // Bosses are unique.
 enum class Rarity : std::uint8_t { Normal, Magic, Rare, Unique };
 
+// A strongbox's encounter, from its Chest (docs/game/entities.md
+// "Strongboxes"): not yet clicked, its daemons alive, they are dead (the box
+// opened; the game hides its icon).
+enum class Encounter : std::uint8_t { Ready, Running, Done };
+
 // An entity the map marks, at its grid position. The game holds only what
 // is near the player, so the reader remembers each mark when it is no longer
 // held: where it was last seen.
@@ -37,7 +42,9 @@ struct Mark {
     float y = 0.0f;
     bool active = true;  // in the active entity map (awake), else the other
     Rarity rarity = Rarity::Normal;  // a monster's or a chest's
-    std::string name;  // an icon's MinimapIcons Id
+    std::string name;  // an icon's or a strongbox's MinimapIcons Id
+    bool icon_hidden = false;  // a strongbox's icon, hidden by the game
+    Encounter encounter = Encounter::Ready;  // a strongbox's
     std::uint32_t id = 0;  // the entity's, in the entity maps
     bool moves = false;    // a monster: where it was last seen is a guess
     float unseen_s = 0.0f;  // seconds since the game last held it; 0 while it does
@@ -87,7 +94,6 @@ class Reader {
 
     Scene scene_;
     ComponentIndex index_;
-    StrongboxProbe strongboxes_;
     std::unordered_map<std::uint32_t, Known> known_;  // by entity id, this area's
     // How far from the player marks were when the game stopped holding them
     // (alive), this area: how far it holds them (logged on leaving the area).

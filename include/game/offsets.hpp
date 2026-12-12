@@ -124,16 +124,17 @@ inline constexpr std::uint32_t kPositionedGrid = 0x44C;           // i32 x, y
 inline constexpr std::uint32_t kPositionedWorld = 0x4B4;          // f32 x, y
 inline constexpr float kWorldPerGrid = 250.0f / 23.0f;
 inline constexpr float kWorldZPerHeight = -7.8125f;
-// MinimapIcon (world.md): its MinimapIcons.dat row (Id at +0), and a byte
-// from its type (guess: hidden; PoE 1 had it at +0x3C).
+// MinimapIcon (world.md "Minimap"): its MinimapIcons.dat row (Id at +0), and
+// u8 hidden (confirmed: GEAL HideMinimapIcon sets it, ShowMinimapIcon clears it).
 inline constexpr std::uint32_t kMinimapIconRow = 0x20;
-inline constexpr std::uint32_t kMinimapIconFlag = 0x38;
+inline constexpr std::uint32_t kMinimapIconHidden = 0x38;
 // ObjectMagicProperties (entities.md): the rarity, 0 normal, 1 magic, 2 rare,
 // 3 unique (its debug dump, vtable slot 13, prints "Rarity: " and the u32's
 // name).
 inline constexpr std::uint32_t kObjectMagicPropertiesRarity = 0x144;
 // Chest (entities.md "Chest"): its type's ChestDescriptor (the .ot's Chest
-// section), opened, locked (from the descriptor's at construction).
+// section), opened, locked (both as the server sends them; a strongbox is
+// locked while its encounter runs).
 inline constexpr std::uint32_t kChestDescriptor = 0x160;
 inline constexpr std::uint32_t kChestOpened = 0x168;
 inline constexpr std::uint32_t kChestLocked = 0x169;

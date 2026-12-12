@@ -246,6 +246,11 @@ re/types.h). **confirmed from code [0x6b1d2c23]**:
 | +0x168 | u8 opened | ctor sets 0; read as the gate on opening by 62 callers (as PoE 1's `kChestOpened` 0x168) |
 | +0x169 | u8 locked | ctor copies the descriptor's `locked` (+0x25) |
 
+Both then come from the server: `Chest::read_state` 0x20c6050 reads a flags
+byte (bit 0 opened, bit 1 locked, bits 2..4 +0x16A, +0x16C, +0x16B, then u8
++0x16D, +0x16E), and `ClientGameWorld::on_world_packet` (at 0x2516623) sets
++0x168, +0x169, +0x16E, +0x16B from a packet.
+
 The descriptor's flags: `+0x20 opening_destroys`, `+0x21 large`,
 `+0x24 open_on_damage`, `+0x25 locked`, `+0x2A silent_lock`, `+0x2C rarity`;
 `+0x48` set means opening waits on the StateMachine's `started` (guess:
@@ -258,6 +263,30 @@ but not the caches, so it does not tell small containers apart from caches.
 The map (`src/game/scene.cpp`) marks every Chest without a MinimapIcon that
 is not opened, by its metadata name and rarity (normal without an
 ObjectMagicProperties).
+
+### Strongboxes
+
+A strongbox is a Chest with a MinimapIcon, `Metadata/Chests/StrongBoxes/...`
+(`ArmourerStrongboxLow`, `ResearchStrongboxLow`; its components: Positioned,
+BaseEvents, Animated, Chest, Stats, ObjectMagicProperties, InteractionAction,
+Functions, StateMachine, MinimapIcon, TriggerableBlockage, Render,
+Targetable, Preload). Its encounter's three states, **confirmed live
+[0x6b1d2c23]** (a probe logging its components' bytes as they changed, one
+ArmourerStrongboxLow clicked and fought to the end):
+
+| State | Chest opened / locked | MinimapIcon hidden |
+|---|---|---|
+| ready (not clicked) | 0 / 0 | 0 |
+| running (clicked, its daemons alive; ~20 s here) | 0 / 1 | 0 |
+| done (they are dead; the box opens) | 1 / 0 | 1 (the game hides its icon) |
+
+Also seen: on the click Targetable `+0x69` went 0 (no longer targetable) and
+StateMachine `+0x10` 1 (back to 0 when the box went to the inactive entity
+map). The reader (`src/game/scene.cpp`) tells a strongbox by its path and
+reads its state from the Chest; the map keeps the game's icon while the game
+shows it, rings it while the encounter runs and leaves a greyed box when it
+is done. Open: whether other encounter chests with an icon (the Conquerors'
+`SuppliesChestCampaign`, a `QuestChestBase`) lock the same way.
 
 ### Targetable
 

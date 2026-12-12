@@ -79,9 +79,10 @@ using IconsGrowFn = void (*)(uintptr_t vector, uintptr_t where, const MapIcon* e
 // What the map shows of the scene, from the Present thread to the UIRender
 // task.
 struct Shape {
-    enum class Kind : std::uint8_t { Interactable, Chest, Monster };  // drawn in this order
+    enum class Kind : std::uint8_t { Interactable, Chest, Strongbox, Monster };  // drawn in this order
     Kind kind = Kind::Monster;
     Rarity rarity = Rarity::Normal;
+    Encounter encounter = Encounter::Running;  // a strongbox's: running or done
     bool asleep = false;  // a monster in the inactive entity map
     float x = 0.0f;       // world
     float y = 0.0f;
@@ -161,6 +162,13 @@ struct Projection {
 constexpr std::uint32_t kEdge = 0xE6120C0A;  // near black, as the game's icons' outlines
 constexpr std::uint32_t kChestSeam = 0xD0120C0A;
 constexpr std::uint32_t kInteractable = 0xFF72D8C4;  // teal
+// A strongbox's encounter running: a ring around its icon, and one pulsing
+// out of it every kPulseMs.
+constexpr std::uint32_t kEncounter = 0xFFFF4A3A;  // red
+constexpr std::uint64_t kPulseMs = 1200;
+// A strongbox done: a box, greyed.
+constexpr std::uint32_t kDoneBox = 0x99A39E94;
+constexpr float kDoneBoxSize = 11.0f;
 
 struct Look {
     std::uint32_t fill;
@@ -230,17 +238,38 @@ void draw_monster(UiPen& pen, Pt at, const Shape& m, float scale) {
     pen.shape(at, circle(r), fill, 1.25f * scale, with_opacity(kEdge, m.opacity * edge));
 }
 
-// A chest: a box by rarity with its lid's seam and latch.
-void draw_chest(UiPen& pen, Pt at, const Shape& m, float scale) {
-    const Look& look = kChest[static_cast<std::size_t>(m.rarity)];
-    const float w = look.size * scale * 0.5f;
+// A box `size` wide with its lid's seam and latch.
+void draw_box(UiPen& pen, Pt at, std::uint32_t fill, float size, float scale) {
+    const float opacity = static_cast<float>(fill >> 24) / 255.0f;
+    const float w = size * scale * 0.5f;
     const float h = w * 0.7f;
-    pen.shape(at, box(-w, -h, w, h), look.fill, 1.25f * scale, kEdge);
+    pen.shape(at, box(-w, -h, w, h), fill, 1.25f * scale, with_opacity(kEdge, opacity));
     const float seam = -h + 2.0f * h * 0.38f;
     const float t = 0.75f * scale;
-    pen.shape(at, box(-w + 0.5f, seam - t, w - 0.5f, seam + t), kChestSeam, 0.0f, 0);
+    const std::uint32_t seam_fill = with_opacity(kChestSeam, opacity);
+    pen.shape(at, box(-w + 0.5f, seam - t, w - 0.5f, seam + t), seam_fill, 0.0f, 0);
     const float lw = std::max(1.2f * scale, 1.0f);
-    pen.shape(at, box(-lw, seam - t, lw, seam + 2.6f * scale), kChestSeam, 0.0f, 0);
+    pen.shape(at, box(-lw, seam - t, lw, seam + 2.6f * scale), seam_fill, 0.0f, 0);
+}
+
+// A chest: a box by rarity.
+void draw_chest(UiPen& pen, Pt at, const Shape& m, float scale) {
+    const Look& look = kChest[static_cast<std::size_t>(m.rarity)];
+    draw_box(pen, at, look.fill, look.size, scale);
+}
+
+// A strongbox whose encounter runs: a ring around the game's icon and a
+// pulse out of it (`phase` 0..1); one done: a greyed box where it was.
+void draw_strongbox(UiPen& pen, Pt at, const Shape& m, float scale, float phase) {
+    if (m.encounter == Encounter::Done) {
+        draw_box(pen, at, kDoneBox, kDoneBoxSize, scale);
+        return;
+    }
+    const float r = 11.0f * scale;
+    pen.shape(at, circle(r), 0, 3.2f * scale, kEdge);
+    pen.shape(at, circle(r), 0, 1.8f * scale, kEncounter);
+    const float pr = r * (1.0f + phase);
+    pen.shape(at, circle(pr), 0, 1.6f * scale, with_opacity(kEncounter, 1.0f - phase));
 }
 
 // Something to use (a lever, a door, ...): a ring, open in the middle.
@@ -337,15 +366,20 @@ void publish_map_marks(const Scene& scene) {
         for (const Mark& m : scene.marks) {
             const float x = m.x * o::kWorldPerGrid;
             const float y = m.y * o::kWorldPerGrid;
-            if (m.kind == MarkKind::Icon) {
+            if (m.kind == MarkKind::Icon || (m.kind == MarkKind::Strongbox && !m.icon_hidden)) {
                 marks->icons.push_back({m.name, x, y});
+            }
+            if (m.kind == MarkKind::Icon ||
+                (m.kind == MarkKind::Strongbox && m.encounter == Encounter::Ready)) {
                 continue;
             }
             Shape s;
-            s.kind = m.kind == MarkKind::Monster ? Shape::Kind::Monster
-                     : m.kind == MarkKind::Chest ? Shape::Kind::Chest
-                                                 : Shape::Kind::Interactable;
+            s.kind = m.kind == MarkKind::Monster     ? Shape::Kind::Monster
+                     : m.kind == MarkKind::Chest     ? Shape::Kind::Chest
+                     : m.kind == MarkKind::Strongbox ? Shape::Kind::Strongbox
+                                                     : Shape::Kind::Interactable;
             s.rarity = m.rarity;
+            s.encounter = m.encounter;
             s.asleep = m.kind == MarkKind::Monster && !m.active;
             s.x = x;
             s.y = y;
@@ -559,6 +593,8 @@ void GameMap::after_draw(uintptr_t map_view) {
     }
     const float scale = proj.vh / kBaseHeight;
     const float margin = 20.0f * scale;
+    const float phase =
+        static_cast<float>(GetTickCount64() % kPulseMs) / static_cast<float>(kPulseMs);
     UiPen pen;
     if (!pen.open(*ui_)) {
         return;
@@ -577,6 +613,9 @@ void GameMap::after_draw(uintptr_t map_view) {
                 break;
             case Shape::Kind::Chest:
                 draw_chest(pen, at, m, scale);
+                break;
+            case Shape::Kind::Strongbox:
+                draw_strongbox(pen, at, m, scale, phase);
                 break;
             case Shape::Kind::Interactable:
                 draw_interactable(pen, at, scale);

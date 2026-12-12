@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <string_view>
 #include <unordered_set>
 
 namespace poe2::game {
@@ -24,6 +25,8 @@ constexpr double kMarksEvery = 0.25;
 // chests seen held up to ~185): a remembered mark there that it does not hold
 // is gone.
 constexpr float kHeldWithin = 150.0f;
+// Strongboxes' metadata (docs/game/entities.md "Strongboxes").
+constexpr std::string_view kStrongboxes = "Metadata/Chests/StrongBoxes/";
 
 double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
@@ -66,7 +69,6 @@ const Scene& Reader::read_scene() {
         log_marks_left();
         s.world = r.world;
         index_.clear();
-        strongboxes_.clear();
         logged_no_rarity_ = false;
         s.marks.clear();
         known_.clear();
@@ -142,7 +144,6 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
             if (entity == player) {
                 continue;
             }
-            strongboxes_.see(index_, id, entity, active);
             held.insert(id);
             Mark m;
             m.id = id;
@@ -151,8 +152,26 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
             m.moves = monster;
             bool marked = true;
             if (const uintptr_t icon = index_.find(entity, "MinimapIcon"); icon != 0) {
-                m.kind = MarkKind::Icon;
                 m.name = read_wcstr(read_ptr(read_ptr(icon + o::kMinimapIconRow)), 96).value_or("");
+                const auto hidden = read<std::uint8_t>(icon + o::kMinimapIconHidden);
+                const uintptr_t chest = index_.find(entity, "Chest");
+                if (chest != 0 && object_path(entity).starts_with(kStrongboxes)) {
+                    const auto opened = read<std::uint8_t>(chest + o::kChestOpened);
+                    const auto locked = read<std::uint8_t>(chest + o::kChestLocked);
+                    m.kind = MarkKind::Strongbox;
+                    marked = hidden && opened && locked;
+                    if (marked) {
+                        m.icon_hidden = *hidden != 0;
+                        m.encounter = *opened != 0   ? Encounter::Done
+                                      : *locked != 0 ? Encounter::Running
+                                                     : Encounter::Ready;
+                    }
+                } else {
+                    // What the game hides (an NPC's selves not here now, some
+                    // area transitions) stays hidden.
+                    m.kind = MarkKind::Icon;
+                    marked = hidden && *hidden == 0;
+                }
             } else if (monster) {
                 const auto life =
                     read<std::int32_t>(index_.find(entity, "Life") + o::kLifeLife + o::kPoolCurrent);
@@ -187,7 +206,6 @@ void Reader::read_marks(uintptr_t world, uintptr_t player) {
             known_[id] = Known{std::move(m), now, true};
         }
     }
-    strongboxes_.done();
 
     scene_.marks.clear();
     for (auto it = known_.begin(); it != known_.end();) {

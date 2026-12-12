@@ -220,10 +220,17 @@ PoE 2: controller at InGameState+0x328, matrices at controller+0xA0+(0x1F0/0x170
 
 ## Minimap
 
-- `MinimapIcon` component (vtable 0x3a842b0, named `maybe_` by another agent;
-  created by 0x21e9850, 0x58 bytes): +0x08 owner, +0x18 type data, +0x20
-  MinimapIcons.dat row (from type+0x48; same offset as PoE 1), +0x28 ref-counted
-  object (type+0x50), +0x38 u8 from type flag (guess: hidden, PoE 1 had +0x3C).
+- `MinimapIcon` component (vtable 0x3a855b0, named `maybe_` by another agent;
+  created by `MinimapIcon::create` 0x21ea340, 0x58 bytes; layout in
+  re/types.h): +0x08 owner, +0x18 type data, +0x20 MinimapIcons.dat row (from
+  type+0x48; same offset as PoE 1), +0x28 ref-counted object (type+0x50),
+  **+0x38 u8 hidden** (type+0x40 bit 0 at creation; **confirmed from code**:
+  GEAL `HideMinimapIcon` 0x1bc8700 sets it, `ShowMinimapIcon` 0x1bc8640
+  clears it; `maybe_set_entity_hidden` 0x1905050 sets it with the
+  StateMachine's `hidden`), +0x40/+0x48/+0x50 the owner's Chest, Shrine and
+  Transitionable. **Live [0x6b1d2c23]**: set on the NPCs' selves not in
+  town now (`RenlyIntro`, `UnaVisitedAct2`, ...), on some area transitions
+  and on a strongbox once its encounter is done (entities.md "Strongboxes").
   Type parser 0x21e9fa0 ("Invalid minimap icon index").
 - The minimap is drawn from the walkability data by the renderer (shaders
   `Minimap_Walkability_Pixel`; `Terrain::MinimapGenerator` builds tile
@@ -265,6 +272,5 @@ PoE 2: controller at InGameState+0x328, matrices at controller+0xA0+(0x1F0/0x170
    no (live [0x6b1d2c23]: monsters' read 0 where the terrain is not; the
    player's matches). For an entity's height use the terrain's
    (`TileMap::get_height_at_world`, as get_world_z and the map's icons do).
-6. MinimapIcon +0x38 hidden flag.
 
 The layouts are in [re/types.h](../../re/types.h), the source of truth for types.

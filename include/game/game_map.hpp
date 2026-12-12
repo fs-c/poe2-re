@@ -11,13 +11,16 @@
 //   Skipped while a reset, a full or a bounded reveal is pending (it would
 //   apply it). "game_map_floor" once.
 // - Icons ahead of time: after either map's MapView draws (vslot 47), the
-//   game's own icon of every entity with a MinimapIcon the scene knows of
-//   (exits, waypoints, NPCs, ...) is in its icon vector, shown over the
-//   unexplored too: appended, or the game's own entry made to show there.
+//   game's own icon of every entity with a MinimapIcon the game does not
+//   hide that the scene knows of (exits, waypoints, NPCs, strongboxes, ...)
+//   is in its icon vector, shown over the unexplored too: appended, or the
+//   game's own entry made to show there.
 // - Marks: then, on the large map, the interactables without an icon, the
-//   chests not opened by rarity and the monsters by rarity, drawn with the
-//   game's UI renderer where the map shows their world position (the
-//   projection of its labels, at the terrain's height there).
+//   chests not opened by rarity, the strongboxes whose encounter runs (a
+//   pulsing ring around the icon) or is done (a greyed box) and the
+//   monsters by rarity, drawn with the game's UI renderer where the map
+//   shows their world position (the projection of its labels, at the
+//   terrain's height there).
 // - Zoom: each map's zoom (MapView+0x394, read by its GPU draw when the
 //   command list runs) is the game's times a factor of ours, set before the
 //   map draws; Ctrl+wheel changes the factor of the map last drawn. The

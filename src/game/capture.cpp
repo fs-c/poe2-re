@@ -789,7 +789,7 @@ void map_entities(Tally& t, const Found& f) {
                             icon_count > 1 ? "," : "",
                             json_quoted(read_wcstr(read_ptr(read_ptr(mi + o::kMinimapIconRow)), 96)
                                             .value_or("?")),
-                            read<std::uint8_t>(mi + o::kMinimapIconFlag).value_or(255),
+                            read<std::uint8_t>(mi + o::kMinimapIconHidden).value_or(255),
                             read<std::uint8_t>(mi + 0x3C).value_or(255),
                             json_quoted(object_path(go)));
                     }

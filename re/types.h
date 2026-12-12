@@ -40,6 +40,7 @@ typedef struct Life Life;
 typedef struct Chest Chest;
 typedef struct ChestDescriptor ChestDescriptor;
 typedef struct LifeSpiritEntry LifeSpiritEntry;
+typedef struct MinimapIcon MinimapIcon;
 typedef struct ObjectMagicProperties ObjectMagicProperties;
 typedef struct Packet Packet;
 typedef struct Pathfinding Pathfinding;
@@ -349,13 +350,33 @@ struct ChestDescriptor {
 // Component "Chest" (Game::Components::Chest::Chest 0x20c61a0; ClientChest
 // 0x1E0 bytes). confirmed: the ctor.
 struct Chest {
-    Component base;               // +0x00
+    void *vtable;                 // +0x00  Component's header, spelled out: an
+    struct GameObject *owner;     // +0x08  embedded Component pads to 0x18
+    uint8_t flag10;               // +0x10
     uint8_t _11[0x14F];
     ChestDescriptor *descriptor;  // +0x160
-    uint8_t opened;               // +0x168  (confirmed: ctor 0; read as opened by 62 callers)
-    uint8_t locked;               // +0x169  descriptor->locked at construction
+    uint8_t opened;               // +0x168  (confirmed: ctor 0; read as opened by 62 callers; Chest::read_state bit 0)
+    uint8_t locked;               // +0x169  descriptor->locked at construction, then Chest::read_state bit 1 (live: a strongbox's while its encounter runs)
     uint8_t _16a[0x0A];
     float item_drop_delay;        // +0x174
+};
+// Component "MinimapIcon" (MinimapIcon::create 0x21ea340, 0x58 bytes).
+// confirmed: create, GEAL Show/HideMinimapIcon.
+struct MinimapIcon {
+    void *vtable;                 // +0x00  Component's header, spelled out: an
+    struct GameObject *owner;     // +0x08  embedded Component pads to 0x18
+    uint8_t flag10;               // +0x10
+    uint8_t _11[0x07];
+    void *type;                   // +0x18  the component's type data
+    void *row;                    // +0x20  MinimapIcons.dat row (type+0x48)
+    void *_28;                    // +0x28  ref-counted (type+0x50)
+    uint8_t _30[0x08];
+    uint8_t hidden;               // +0x38  type+0x40 bit 0 at creation; GEAL HideMinimapIcon 1, ShowMinimapIcon 0
+    uint8_t _39;                  // +0x39  set: a change of hidden marks the owner changed (+0x8D |= 8)
+    uint8_t _3a[0x06];
+    Chest *chest;                 // +0x40  the owner's, by vslot 1
+    void *shrine;                 // +0x48  the owner's Shrine component
+    void *transitionable;         // +0x50  the owner's Transitionable (type+0x40 bit 1)
 };
 
 // ---- docs/game/world.md -------------------------------------------------------
