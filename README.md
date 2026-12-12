@@ -93,4 +93,6 @@ tools/deploy.sh exe            # exit 1: patched, the new executable in samples/
 tools/ida/new_build.sh samples/incoming/PathOfExileSteam.exe
 ```
 
-See `docs/reversing.md` for the conventions and how findings get to git.
+The rest of a port (what was not placed, the capture, the commit) is the
+checklist in `docs/reversing.md` (after a patch), which also has the
+conventions and how findings get to git.

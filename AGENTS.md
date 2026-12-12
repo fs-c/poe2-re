@@ -3,7 +3,7 @@
     - When a symbol, offset or type is confirmed, persist it in the database (rename, function comment saying how we know: `confirmed: ...` or `guess: ...`; a tentative name starts with `maybe_`) and save it. Before committing, export with `tools/ida/symbols.py` to `re/symbols.json`; the game's types live in `re/types.h` and are applied from there
     - To find code: walk back from a known string's xrefs, from RTTI and vtables, or from an address the overlay logs (`PathOfExileSteam.exe+0x<rva>`)
     - Repetitive sweeps (a string family, a class's vtable) may go to subagents, each with a narrow scope disjoint from the others'; review what they named before exporting
-    - After a patch (`deploy.sh exe` exits 1): `tools/ida/new_build.sh samples/incoming/PathOfExileSteam.exe` (database closed in the MCP), then find what it lists as not placed (docs/reversing.md)
+    - After a patch (`deploy.sh exe` exits 1), follow docs/reversing.md "After a patch" step by step: `tools/ida/new_build.sh samples/incoming/PathOfExileSteam.exe` (database closed in the MCP) carries symbols and the overlay's offsets over; what it could not place is found by hand, then capture, export and commit
 - Prefer facts from the game (its code, a live read) over guesses: confirm live rather than guessing, and when that needs the user in the game, write what captures it and give them the command to run when they see fit; never ask for timed live actions
 - Prefer unique `.text` AOB patterns to known sites over broad heap scans (for performance & robustness)
 - Don't shy away from refactoring, "make the change easy, then make the easy change"

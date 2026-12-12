@@ -211,17 +211,21 @@ inline constexpr std::uint32_t kInventoryItemCount = 0x190;
 
 // ---- What the docs expect objects' vtables to be (RVAs)
 // ----------------------------
+// Each line names its vtable in the database: tools/ida/offsets.py sets the
+// RVA from that name on a new build.
 
-inline constexpr std::uint32_t kVtTheGame = 0x3434928;
-inline constexpr std::uint32_t kVtInGameState = 0x3662980;
-inline constexpr std::uint32_t kVtClientGameWorld = 0x3920868;
-inline constexpr std::uint32_t kVtGameSession = 0x3ab84f0;
-inline constexpr std::uint32_t kVtGameObject = 0x3a7f4d8;
-inline constexpr std::uint32_t kVtLife = 0x3a84610;
+// clang-format off
+inline constexpr std::uint32_t kVtTheGame = 0x3434928;  // TheGame::vftable
+inline constexpr std::uint32_t kVtInGameState = 0x3662980;  // States::InGameState::vftable
+inline constexpr std::uint32_t kVtClientGameWorld = 0x3920868;  // Game::ClientGameWorld::vftable
+inline constexpr std::uint32_t kVtGameSession = 0x3ab84f0;  // Sessions::ClientInstanceGameSession::vftable
+inline constexpr std::uint32_t kVtGameObject = 0x3a7f4d8;  // Game::GameObject::vftable
+inline constexpr std::uint32_t kVtLife = 0x3a84610;  // Game::Components::Life::vftable
 // The player's components are client subclasses (confirmed live).
-inline constexpr std::uint32_t kVtPlayer = 0x3933018;  // ClientPlayer
-inline constexpr std::uint32_t kVtStatsComponent = 0x3abc710;  // ClientInternalStats
-inline constexpr std::uint32_t kVtStatContainer = 0x3b48ca8;
-inline constexpr std::uint32_t kVtStatOverlay = 0x3b48460;
+inline constexpr std::uint32_t kVtPlayer = 0x3933018;  // Game::Components::ClientPlayer::vftable
+inline constexpr std::uint32_t kVtStatsComponent = 0x3abc710;  // Game::Components::ClientInternalStats::vftable
+inline constexpr std::uint32_t kVtStatContainer = 0x3b48ca8;  // maybe_StatContainer::vftable
+inline constexpr std::uint32_t kVtStatOverlay = 0x3b48460;  // maybe_StatOverlay::vftable
+// clang-format on
 
 }  // namespace poe2::game::off

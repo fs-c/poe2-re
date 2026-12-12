@@ -12,12 +12,15 @@
 #   4. re/types.h and re/symbols.json applied to it: functions by shape,
 #      globals through the functions that use them. What could not be placed
 #      for sure goes to samples/<stamp>/not_placed.txt, with where to look
-#   5. the new build's shapes, for the patch after it
-#   6. samples/current switched to the new build
+#   5. include/game/offsets.hpp ported (tools/ida/offsets.py): kBuild, each
+#      kVt* from its vtable's name, the patterns checked. When a name was not
+#      placed it is left as it is, reported in samples/<stamp>/offsets.txt
+#   6. the new build's shapes, for the patch after it
+#   7. samples/current switched to the new build
 #
 # re/symbols.json is left as it is: export from the new database (symbols.py
 # export) once what was not placed has been found again there, else it is
-# dropped from git.
+# dropped from git. What is left to do: docs/reversing.md, after a patch.
 #
 # Database work in this script runs headless (idat); close the database in
 # the IDA MCP first, or the two would write the same files.
@@ -27,9 +30,10 @@ ROOT="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 IDAT=${IDAT:-/opt/ida-pro/idat}
 SYMBOLS="$ROOT/tools/ida/symbols.py"
 MECHANICAL="$ROOT/tools/ida/mechanical.py"
+OFFSETS="$ROOT/tools/ida/offsets.py"
 NAME=PathOfExileSteam.exe
 
-[ $# -eq 1 ] && [ -f "$1" ] || { sed -n '2,24p' "$0" >&2; exit 2; }
+[ $# -eq 1 ] && [ -f "$1" ] || { sed -n '2,26p' "$0" >&2; exit 2; }
 exe=$(readlink -f "$1")
 
 # The PE header's TimeDateStamp, as the overlay logs it (image_timestamp).
@@ -87,9 +91,17 @@ grep -E '^(types|port|apply):|^  not placed:' "$log_dir/apply.log" | tee "$new_d
 grep '^  not placed:' "$log_dir/apply.log" > "$new_dir/not_placed.txt" || true
 grep -q '^apply:' "$log_dir/apply.log" || { echo "new_build: apply did not finish, see $log_dir/apply.log" >&2; exit 1; }
 
+# offsets exits 1 when something did not port: reported, not a failure here.
+idat offsets "$new_dir/$NAME.i64" "$OFFSETS" port "$ROOT/include/game/offsets.hpp" || true
+grep '^offsets:' "$log_dir/offsets.log" | tee "$new_dir/offsets.txt"
+grep -q -e ' is of build ' -e ' left as it is$' "$new_dir/offsets.txt" || { echo "new_build: offsets did not finish, see $log_dir/offsets.log" >&2; exit 1; }
+offsets=ported
+! grep -q 'not ported' "$new_dir/offsets.txt" || offsets="not ported (samples/$stamp/offsets.txt)"
+
 idat new-shapes "$new_dir/$NAME.i64" "$SYMBOLS" shapes "$new_dir/shapes.json" ||
     { echo "new_build: new-shapes failed, see $log_dir/new-shapes.log" >&2; exit 1; }
 
 ln -sfn "$stamp" "$ROOT/samples/current"
 lost=$(wc -l < "$new_dir/not_placed.txt")
-echo "new_build: samples/current is $stamp now (was $old); $lost not placed (samples/$stamp/not_placed.txt)"
+echo "new_build: samples/current is $stamp now (was $old); $lost not placed (samples/$stamp/not_placed.txt); offsets.hpp $offsets"
+echo "new_build: next: docs/reversing.md, after a patch, from step 3"

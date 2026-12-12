@@ -107,19 +107,38 @@ anything is exported and committed.
 
 ## After a patch
 
-Steam updates the game in the guest. `tools/deploy.sh load` warns when the
-game is no longer the build in `samples/current`; `tools/deploy.sh exe` says
-so (exit 1) and copies the new executable to `samples/incoming/`. Then, with
-the database closed in the IDA MCP:
+Steam updates the game in the guest every few days. The whole port, in order:
 
-```bash
-tools/ida/new_build.sh samples/incoming/PathOfExileSteam.exe
-```
+1. `tools/deploy.sh exe`: exit 1 says the game was patched (`deploy.sh load`
+   warns of it too), and copies the new executable to `samples/incoming/`.
+2. Close the database in the IDA MCP (`close_database`), then, about 12
+   minutes, unattended:
 
-makes `samples/<stamp>/` with the new database (auto-analysis, then the
-baseline: it tells our names from IDA's own, which IDA marks as a user's
-too), applies `re/types.h` and `re/symbols.json` to it, and switches
-`samples/current` over. About 12 minutes, unattended.
+   ```bash
+   tools/ida/new_build.sh samples/incoming/PathOfExileSteam.exe
+   ```
+
+   It makes `samples/<stamp>/` (`<stamp>` the PE TimeDateStamp) with the new
+   database, carries our symbols over to it, ports the overlay's offsets and
+   switches `samples/current` over; its last line says what is left to do.
+3. What was not placed (`samples/<stamp>/not_placed.txt`: the old name, and
+   the RVA its neighbours point to): find each there and name it again. Where
+   the patch was large, check that names whose meaning depends on the
+   function's body still hold.
+4. The offsets (`include/game/offsets.hpp`): `new_build.sh` has set `kBuild`
+   and each `kVt*` (`tools/ida/offsets.py port`, reported in
+   `samples/<stamp>/offsets.txt`) and checked that each pattern matches once.
+   When it says `not ported` it changed nothing: a vtable whose name was not
+   carried over is found and named in step 3, a pattern that no longer
+   matches once is made again from the site's new code; then run it again
+   (from the MCP or headless, its docstring says how).
+5. `re/types.h`: a struct that grew shows as the same shift of every field
+   after the insertion. The overlay's offsets into objects are not ported:
+   deploy (`tools/deploy.sh`) and, in an area, `tools/deploy.sh capture`.
+   Every check should hold; one that does not points at what the patch moved.
+6. Export (`symbols.py export re/symbols.json`) once nothing is missing, and
+   commit `re/symbols.json` and `include/game/offsets.hpp` together, as
+   `fix: port to build 0x<stamp>`: both are of the new build now.
 
 How the symbols are carried over (`symbols.py apply`): a function's *shape*
 is its sequence of instruction mnemonics, the same wherever the code moved.
@@ -128,22 +147,14 @@ every other function is expected where its nearest anchors moved to, and is
 taken there only when a function of its shape is there and the anchors
 agree. A global is found through the instructions of carried-over functions
 that used it. A function whose code changed is not placed but reported, with
-the RVA its neighbours point to (`samples/<stamp>/not_placed.txt`): a person
-(or an agent) finds it there and names it again. Nothing is guessed. On a
-simulated patch (three insertions, 5% of functions changed) it placed every
-unchanged function right and none wrong, and pointed at every changed one.
+the RVA its neighbours point to: a person (or an agent) finds it there and
+names it again. Nothing is guessed. On a simulated patch (three insertions,
+5% of functions changed) it placed every unchanged function right and none
+wrong, and pointed at every changed one. The database itself: auto-analysis,
+then the baseline (it tells our names from IDA's own, which IDA marks as a
+user's too), then `re/types.h` and `re/symbols.json` applied.
 
-Then:
-
-1. Find what was not placed (`not_placed.txt`: the old name, where to look),
-   and check that names whose meaning depends on the function's body still
-   hold where the patch was large.
-2. `re/types.h`: a struct that grew shows as the same shift of every field
-   after the insertion; check the fields the overlay reads, live.
-3. Export (`symbols.py export re/symbols.json`) once nothing is missing, and
-   commit: `re/symbols.json` is now of the new build.
-4. The overlay's offsets (`include/game/offsets.hpp`): `kBuild` to the new
-   stamp, each `kVt*` to the RVA its vtable's name has in the new database,
-   and each pattern checked unique there (the capture refuses another build).
-   Then deploy and `tools/deploy.sh capture`, in an area: every check should
-   hold; one that does not points at what the patch moved.
+The overlay's vtable RVAs follow from names: each `kVt*` line in
+`offsets.hpp` ends in the name its vtable has in the database
+(`// TheGame::vftable`), which the symbols carry over; a new one is added
+the same way.
