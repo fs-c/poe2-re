@@ -53,13 +53,8 @@ std::string utc(std::uint32_t timestamp) {
     return buf;
 }
 
-void draw_panel(const game::Scene& scene) {
-    ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("poe2-re", &g_panel)) {
-        ImGui::End();
-        return;
-    }
+// Build, overlay, game, renderer, area and where the event log goes.
+void status_tab(const game::Scene& scene) {
     ImGui::TextDisabled("build %s", poe2::kBuildId);
     if (const auto* slot = poe2::overlay::slot()) {
         const auto status = static_cast<poe2::overlay::Status>(slot->status);
@@ -83,13 +78,33 @@ void draw_panel(const game::Scene& scene) {
     } else {
         ImGui::TextDisabled("%s", scene.why.c_str());
     }
-    if (ImGui::CollapsingHeader("map")) {
-        map_options(scene);
-    }
     ImGui::SeparatorText("event log");
     ImGui::TextWrapped("%s", poe2::overlay::g_events.path().c_str());
+}
+
+void draw_panel(const game::Scene& scene) {
+    ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("poe2-re", &g_panel)) {
+        ImGui::End();
+        return;
+    }
+    if (ImGui::BeginTabBar("tabs")) {
+        if (ImGui::BeginTabItem("status")) {
+            status_tab(scene);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("map")) {
+            map_options(scene);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
     ImGui::Spacing();
-    ImGui::TextDisabled("F10 this panel · F11 the map · Shift+F11 its layout");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("F10 this panel · F11 the map · Shift+F11 its layout · "
+                       "Ctrl on the map to pan and zoom");
+    ImGui::PopStyleColor();
     ImGui::End();
 }
 

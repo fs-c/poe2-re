@@ -18,7 +18,7 @@ void map_install_settings();
 void map_toggle();
 void map_switch_layout();
 
-// The panel's map section.
+// The panel's map tab: the current layout's look, what is marked.
 void map_options(const game::Scene& scene);
 
 void draw_map(const game::Scene& scene);

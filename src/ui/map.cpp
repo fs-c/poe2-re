@@ -37,19 +37,21 @@ struct Look {
     float backdrop = 0.6f;  // the dark ground behind the map
     float fill = 0.45f;     // walkable ground
     float outline = 0.9f;   // walls
+    float marks = 1.0f;     // marks and the player
     Turn turn = Turn::Perspective;
+    int fill_rgb = 0x1CA024;  // the ground furthest from walls, darker nearer
+    int outline_rgb = 0x9EC89E;
+    float outline_width = 1.5f;
+    float mark_size = 1.0f;
 };
 
 struct Options {
     bool show = false;
     Layout layout = Layout::Overlay;
     Look looks[kLayouts] = {
-        {1.0f, 0.6f, 0.45f, 0.9f, Turn::Perspective},
-        {1.0f, 0.0f, 0.0f, 0.8f, Turn::Perspective},
+        {.backdrop = 0.6f, .fill = 0.45f, .outline = 0.9f},
+        {.backdrop = 0.0f, .fill = 0.0f, .outline = 0.8f},
     };
-    int outline_rgb = 0x9EC89E;
-    float outline_width = 1.5f;
-    float mark_size = 1.0f;
     bool monsters = true;
     bool pois = true;
     bool labels = true;
@@ -71,6 +73,18 @@ constexpr float kMaxCellPx = 24.0f;
 ImU32 with_alpha(int rgb, float alpha) {
     return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF,
                     static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+}
+
+// rgb with each channel scaled by k (0..1).
+int scaled(int rgb, float k) {
+    const auto ch = [&](int shift) { return static_cast<int>(((rgb >> shift) & 0xFF) * k); };
+    return ch(16) << 16 | ch(8) << 8 | ch(0);
+}
+
+// color with its alpha scaled by k (0..1).
+ImU32 faded(ImU32 color, float k) {
+    const auto a = static_cast<ImU32>(((color >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(k, 0.0f, 1.0f));
+    return (color & ~IM_COL32_A_MASK) | a << IM_COL32_A_SHIFT;
 }
 
 // ---- Terrain (poe-re's) ---------------------------------------------------------
@@ -513,8 +527,8 @@ ImU32 mark_color(const Mark& m) {
     return IM_COL32(235, 235, 235, 230);
 }
 
-void draw_marks(ImDrawList* dl, const Scene& scene, const Xform& x) {
-    const float r = 3.0f * g_opts.mark_size;
+void draw_marks(ImDrawList* dl, const Scene& scene, const Look& look, const Xform& x) {
+    const float r = 3.0f * look.mark_size;
     for (const Mark& m : scene.marks) {
         const bool show = m.kind == MarkKind::Monster       ? g_opts.monsters
                           : m.kind == MarkKind::OtherPlayer ? g_opts.players
@@ -523,7 +537,7 @@ void draw_marks(ImDrawList* dl, const Scene& scene, const Xform& x) {
             continue;
         }
         const ImVec2 p = x.to_screen(m.x, m.y);
-        const ImU32 color = mark_color(m);
+        const ImU32 color = faded(mark_color(m), look.marks);
         switch (m.kind) {
             case MarkKind::Monster:
                 // Filled awake, hollow asleep (the other entity map).
@@ -552,7 +566,8 @@ void draw_marks(ImDrawList* dl, const Scene& scene, const Xform& x) {
         if (g_opts.labels && m.kind != MarkKind::Monster && m.kind != MarkKind::OtherPlayer &&
             !m.icon.empty()) {
             const ImVec2 at(p.x + r * 2.0f, p.y - ImGui::GetTextLineHeight() * 0.5f);
-            dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 200), m.icon.c_str());
+            dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), faded(IM_COL32(0, 0, 0, 200), look.marks),
+                        m.icon.c_str());
             dl->AddText(at, color, m.icon.c_str());
         }
     }
@@ -594,7 +609,6 @@ void draw_body(ImDrawList* dl,
     const float y_last = std::ceil(max_gy) + 1.0f;
 
     if (look.fill > 0.0f) {
-        const int alpha = static_cast<int>(look.fill * 255.0f);
         for (const TerrainRect& r : terrain.fill_at(fill_level(x.zoom))) {
             const float x0 = static_cast<float>(r.x);
             const float y0 = static_cast<float>(r.y);
@@ -603,13 +617,14 @@ void draw_body(ImDrawList* dl,
             if (x1 < x_first || x0 > x_last || y1 < y_first || y0 > y_last) {
                 continue;
             }
-            const int g = (std::min)(42 + static_cast<int>(r.n) * 8, 160);
+            // Brighter further from walls.
+            const float k = static_cast<float>((std::min)(42 + static_cast<int>(r.n) * 8, 160)) / 160.0f;
             dl->AddQuadFilled(x.to_screen(x0, y1), x.to_screen(x1, y1), x.to_screen(x1, y0),
-                              x.to_screen(x0, y0), IM_COL32(28, g, 36, alpha));
+                              x.to_screen(x0, y0), with_alpha(scaled(look.fill_rgb, k), look.fill));
         }
     }
     if (look.outline > 0.0f) {
-        const ImU32 color = with_alpha(g_opts.outline_rgb, look.outline);
+        const ImU32 color = with_alpha(look.outline_rgb, look.outline);
         std::vector<ImVec2> line;
         for (const Contour& c : terrain.wall_loops()) {
             // Out of view, or too small to see.
@@ -622,14 +637,14 @@ void draw_body(ImDrawList* dl,
                 line.push_back(x.to_screen(p.x, p.y));
             }
             dl->AddPolyline(line.data(), static_cast<int>(line.size()), color,
-                            ImDrawFlags_Closed, g_opts.outline_width);
+                            ImDrawFlags_Closed, look.outline_width);
         }
     }
-    draw_marks(dl, scene, x);
+    draw_marks(dl, scene, look, x);
     const ImVec2 p = x.to_screen(player.x, player.y);
-    const float r = 4.0f * g_opts.mark_size;
-    dl->AddCircleFilled(p, r + 1.5f, IM_COL32(0, 0, 0, 200), 16);
-    dl->AddCircleFilled(p, r, IM_COL32(255, 255, 255, 240), 16);
+    const float r = 4.0f * look.mark_size;
+    dl->AddCircleFilled(p, r + 1.5f, faded(IM_COL32(0, 0, 0, 200), look.marks), 16);
+    dl->AddCircleFilled(p, r, faded(IM_COL32(255, 255, 255, 240), look.marks), 16);
     dl->PopClipRect();
 }
 
@@ -766,14 +781,18 @@ void settings_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line
         g_opts.looks[l].fill = std::clamp(f, 0.0f, 1.0f);
     } else if (sscanf_s(line, "outline%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
         g_opts.looks[l].outline = std::clamp(f, 0.0f, 1.0f);
+    } else if (sscanf_s(line, "marks%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].marks = std::clamp(f, 0.0f, 1.0f);
     } else if (sscanf_s(line, "turn%d=%d", &l, &i) == 2 && l >= 0 && l < kLayouts) {
         g_opts.looks[l].turn = i == 0 ? Turn::North : Turn::Perspective;
-    } else if (sscanf_s(line, "outline_rgb=%d", &i) == 1) {
-        g_opts.outline_rgb = i & 0xFFFFFF;
-    } else if (sscanf_s(line, "outline_width=%f", &f) == 1) {
-        g_opts.outline_width = std::clamp(f, 1.0f, 4.0f);
-    } else if (sscanf_s(line, "mark_size=%f", &f) == 1) {
-        g_opts.mark_size = std::clamp(f, 0.5f, 3.0f);
+    } else if (sscanf_s(line, "fill_rgb%d=%d", &l, &i) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].fill_rgb = i & 0xFFFFFF;
+    } else if (sscanf_s(line, "outline_rgb%d=%d", &l, &i) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].outline_rgb = i & 0xFFFFFF;
+    } else if (sscanf_s(line, "outline_width%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].outline_width = std::clamp(f, 1.0f, 4.0f);
+    } else if (sscanf_s(line, "mark_size%d=%f", &l, &f) == 2 && l >= 0 && l < kLayouts) {
+        g_opts.looks[l].mark_size = std::clamp(f, 0.5f, 3.0f);
     } else if (sscanf_s(line, "monsters=%d", &i) == 1) {
         g_opts.monsters = i != 0;
     } else if (sscanf_s(line, "pois=%d", &i) == 1) {
@@ -793,11 +812,13 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
     buf->appendf("show=%d\nlayout=%d\n", o.show ? 1 : 0, static_cast<int>(o.layout));
     for (int l = 0; l < kLayouts; ++l) {
         const Look& k = o.looks[l];
-        buf->appendf("zoom%d=%.3f\nbackdrop%d=%.2f\nfill%d=%.2f\noutline%d=%.2f\nturn%d=%d\n", l,
-                     k.zoom, l, k.backdrop, l, k.fill, l, k.outline, l, static_cast<int>(k.turn));
+        buf->appendf("zoom%d=%.3f\nbackdrop%d=%.2f\nfill%d=%.2f\noutline%d=%.2f\nmarks%d=%.2f\n"
+                     "turn%d=%d\n",
+                     l, k.zoom, l, k.backdrop, l, k.fill, l, k.outline, l, k.marks, l,
+                     static_cast<int>(k.turn));
+        buf->appendf("fill_rgb%d=%d\noutline_rgb%d=%d\noutline_width%d=%.1f\nmark_size%d=%.1f\n", l,
+                     k.fill_rgb, l, k.outline_rgb, l, k.outline_width, l, k.mark_size);
     }
-    buf->appendf("outline_rgb=%d\noutline_width=%.1f\nmark_size=%.1f\n", o.outline_rgb,
-                 o.outline_width, o.mark_size);
     buf->appendf("monsters=%d\npois=%d\nlabels=%d\nplayers=%d\nborder=%d\n\n", o.monsters ? 1 : 0,
                  o.pois ? 1 : 0, o.labels ? 1 : 0, o.players ? 1 : 0, o.border ? 1 : 0);
 }
@@ -815,6 +836,24 @@ void tooltip(const char* text) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
         ImGui::SetTooltip("%s", text);
     }
+}
+
+// A swatch for an 0xRRGGBB colour, its name in the tooltip.
+bool color_edit(const char* name, int* rgb) {
+    float c[3] = {static_cast<float>((*rgb >> 16) & 0xFF) / 255.0f,
+                  static_cast<float>((*rgb >> 8) & 0xFF) / 255.0f,
+                  static_cast<float>(*rgb & 0xFF) / 255.0f};
+    ImGui::PushID(name);
+    const bool changed =
+        ImGui::ColorEdit3("##colour", c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
+                                         ImGuiColorEditFlags_NoTooltip);
+    ImGui::PopID();
+    tooltip(name);
+    if (changed) {
+        *rgb = static_cast<int>(c[0] * 255.0f + 0.5f) << 16 |
+               static_cast<int>(c[1] * 255.0f + 0.5f) << 8 | static_cast<int>(c[2] * 255.0f + 0.5f);
+    }
+    return changed;
 }
 
 }  // namespace
@@ -855,6 +894,7 @@ void map_options(const Scene& scene) {
     tooltip("The whole screen about the player, under the other windows and click-through "
             "unless Ctrl is held. Shift+F11 switches.");
     g_opts.layout = static_cast<Layout>(layout);
+    const bool window = g_opts.layout == Layout::Window;
 
     View& nav = g_views[layout];
     if (ImGui::Button("fit the area") && scene.walk) {
@@ -871,7 +911,7 @@ void map_options(const Scene& scene) {
 
     ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
     Look& look = g_opts.look();
-    ImGui::SeparatorText(g_opts.layout == Layout::Window ? "As the window" : "As the overlay");
+    ImGui::SeparatorText(window ? "As the window" : "As the overlay");
     int turn = static_cast<int>(look.turn);
     if (ImGui::Combo("up", &turn, "north\0as the game draws it\0")) {
         look.turn = static_cast<Turn>(turn);
@@ -882,23 +922,24 @@ void map_options(const Scene& scene) {
     dirty |= ImGui::SliderFloat("zoom", &look.zoom, kZoomMin, kZoomMax, "%.2fx the whole area",
                                 ImGuiSliderFlags_Logarithmic);
     dirty |= percent_slider("backdrop", &look.backdrop);
+    tooltip("A dark wash behind the map.");
     dirty |= percent_slider("ground", &look.fill);
     tooltip("Walkable ground, brighter further from walls. 0 leaves it out.");
+    ImGui::SameLine();
+    dirty |= color_edit("ground colour", &look.fill_rgb);
     dirty |= percent_slider("walls", &look.outline);
-
-    ImGui::SeparatorText("Both layouts");
-    float rgb[3] = {static_cast<float>((g_opts.outline_rgb >> 16) & 0xFF) / 255.0f,
-                    static_cast<float>((g_opts.outline_rgb >> 8) & 0xFF) / 255.0f,
-                    static_cast<float>(g_opts.outline_rgb & 0xFF) / 255.0f};
-    if (ImGui::ColorEdit3("wall colour", rgb, ImGuiColorEditFlags_NoInputs)) {
-        g_opts.outline_rgb = static_cast<int>(rgb[0] * 255.0f + 0.5f) << 16 |
-                             static_cast<int>(rgb[1] * 255.0f + 0.5f) << 8 |
-                             static_cast<int>(rgb[2] * 255.0f + 0.5f);
-        dirty = true;
-    }
-    dirty |= ImGui::SliderFloat("wall width", &g_opts.outline_width, 1.0f, 4.0f, "%.1f px");
-    dirty |= ImGui::SliderFloat("mark size", &g_opts.mark_size, 0.5f, 3.0f, "%.1fx");
+    ImGui::SameLine();
+    dirty |= color_edit("wall colour", &look.outline_rgb);
+    dirty |= ImGui::SliderFloat("wall width", &look.outline_width, 1.0f, 4.0f, "%.1f px");
+    dirty |= percent_slider("marks", &look.marks);
+    tooltip("Monsters, POIs, other players and you.");
+    dirty |= ImGui::SliderFloat("mark size", &look.mark_size, 0.5f, 3.0f, "%.1fx");
     ImGui::PopItemWidth();
+    if (window) {
+        dirty |= ImGui::Checkbox("window frame", &g_opts.border);
+    }
+
+    ImGui::SeparatorText("Marks");
     dirty |= ImGui::Checkbox("monsters", &g_opts.monsters);
     tooltip("Hostile and alive: filled in the active entity map, hollow in the other (asleep).");
     ImGui::SameLine(ImGui::GetFontSize() * 9.0f);
@@ -909,15 +950,14 @@ void map_options(const Scene& scene) {
     tooltip("The minimap icon's name beside each POI.");
     ImGui::SameLine(ImGui::GetFontSize() * 9.0f);
     dirty |= ImGui::Checkbox("other players", &g_opts.players);
-    dirty |= ImGui::Checkbox("window frame", &g_opts.border);
     if (dirty) {
         ImGui::MarkIniSettingsDirty();
     }
     if (scene.walk) {
+        ImGui::Spacing();
         ImGui::TextDisabled("%dx%d cells · %zu marks", scene.walk->width, scene.walk->height,
                             scene.marks.size());
     }
-    ImGui::TextDisabled("F11 map · Shift+F11 layout · Ctrl on the map to pan and zoom");
 }
 
 void draw_map(const Scene& scene) {
