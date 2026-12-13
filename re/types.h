@@ -24,6 +24,7 @@ typedef struct DatIdIndex DatIdIndex;
 typedef struct DatRowRef DatRowRef;
 typedef struct DatTable DatTable;
 typedef struct Engine Engine;
+typedef struct EventHandlerSet EventHandlerSet;
 typedef struct EntityManager EntityManager;
 typedef struct GameObject GameObject;
 typedef struct GameObjectType GameObjectType;
@@ -1298,8 +1299,23 @@ struct Actor {                        // Game::Components::Actor (client: Client
     uint8_t actions_created;          // 0x4CB (guess: from dump_info [0x6b1badc3])
 };
 
+// Scripted handlers by a u32 hash of their name ("on_event_<animation
+// event>", maybe_type_id_hash), then the parent's (maybe_EventHandlerSet::find,
+// maybe_EventHandlerSet::find_up_chain; maybe_Actions::Action::run_event_handlers).
+// confirmed: code [0x6b1e2cdf]
+struct EventHandlerSet {
+    void *vtable;                     // 0x00
+    void *entries_begin;              // 0x08 88-byte entries sorted on a u32 hash at +0; their handlers a vector at +0x10 (none when empty)
+    void *entries_end;                // 0x10
+    void *entries_cap;                // 0x18
+    uint16_t _20;                     // 0x20
+    uint8_t _22[0x28 - 0x22];
+    struct EventHandlerSet *parent;   // 0x28 looked in next; an Action's is its ActiveSkillInstance (Actions::Action::Action)
+};
+
 struct ActiveSkillInstance {
-    uint8_t _000[0x40];
+    EventHandlerSet handlers;         // 0x00 the parent of its actions' handler sets (confirmed: code [0x6b1e2cdf])
+    uint8_t _030[0x40 - 0x30];
     uint32_t skill_key;               // 0x40: what use_skill sends (confirmed); the top 3 bits a kind (guess: the queue tests 0x6/0x8; built-ins 0x2, e.g. Move 0x20002909)
     uint16_t skill_id;                // 0x44: the action type key = ActiveSkillsRow.action_type's key (confirmed: Skills::ActiveSkillInstance::ActiveSkillInstance)
     uint8_t _046[2];
@@ -1679,7 +1695,9 @@ typedef struct StartActionPacket StartActionPacket;
 // MeleeAttackAction, GeometryTrigger, SingleGroundLaser, GenericProjectileSpell).
 struct Action {
     void *vtable;                     // 0x000
-    uint8_t _008[0xF0 - 0x08];
+    uint8_t _008[0xA8 - 0x08];
+    EventHandlerSet event_handlers;   // 0x0A8 run on every animation event ("on_event_<name>"); parent its skill instance (confirmed: Actions::Action::Action, OnStandardEvent [0x6b1e2cdf])
+    uint8_t _0d8[0xF0 - 0xD8];
     void **context;                   // 0x0F0 ActionContext*: [0] = the performer's GameObject (= Actor+0x268). confirmed: Actions::Action::Action; Skills::ActiveSkillManager::CreateAction's argument
     struct ActiveSkillInstance *skill;// 0x0F8 shared_ptr<ActiveSkillInstance>. confirmed: constructor; confirmed live [0x6b1d2c23] (its skill path read for every monster action)
     void *skill_ctrl;                 // 0x100

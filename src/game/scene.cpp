@@ -83,6 +83,94 @@ using GeometrySizeFn = float (*)(uintptr_t action);
 
 // At most this many animation events or melee entries are looked through.
 constexpr std::uint64_t kMaxEvents = 256;
+// At most this many handler sets are followed up an action's chain, and
+// entries looked through in one.
+constexpr int kMaxHandlerSets = 8;
+constexpr std::uint64_t kMaxHandlerEntries = 4096;
+
+// An MSVC std::string at `at` (inline while its capacity is under 16; size
+// at +0x10, capacity at +0x18).
+std::optional<std::string> read_std_string(uintptr_t at) {
+    const auto size = read<std::uint64_t>(at + 0x10);
+    const auto cap = read<std::uint64_t>(at + 0x18);
+    if (!size || !cap || *size > 255 || *cap < *size) {
+        return std::nullopt;
+    }
+    if (*size == 0) {
+        return std::string();
+    }
+    return read_cstr(*cap < 16 ? at : read_ptr(at), *size + 1);
+}
+
+// maybe_type_id_hash: the game's hash of a handler's name (seed 0).
+std::uint32_t type_id_hash(std::string_view s) {
+    constexpr std::uint32_t m = 0x5BD1E995;
+    // Each byte widened as the game's signed char is.
+    const auto ch = [](char c) { return static_cast<std::uint32_t>(static_cast<std::uint16_t>(c)); };
+    std::uint32_t h = 2u * static_cast<std::uint32_t>(s.size());
+    std::size_t i = 0;
+    for (; s.size() - i >= 2; i += 2) {
+        std::uint32_t k = (ch(s[i]) | (ch(s[i + 1]) << 16)) * m;
+        k = (k ^ (k >> 24)) * m;
+        h = (h * m) ^ k;
+    }
+    if (s.size() - i == 1) {
+        h = (h ^ ch(s[i])) * m;
+    }
+    h = (h ^ (h >> 13)) * m;
+    return h ^ (h >> 15);
+}
+
+// Whether animation event `name` runs scripted handlers on `action`, as
+// Actions::Action::OnStandardEvent dispatches it: "on_event_<name>" looked
+// up in the action's handler set, then up its parents (its skill instance,
+// ...); an entry with no handlers counts as none (docs/game/monsters.md
+// "Scripted events").
+bool has_event_handler(uintptr_t action, std::string_view name) {
+    const std::uint32_t key = type_id_hash(std::string("on_event_") + std::string(name));
+    uintptr_t set = action + o::kActionEventHandlers;
+    for (int depth = 0; set != 0 && depth < kMaxHandlerSets; ++depth) {
+        const uintptr_t b = read_ptr(set + o::kHandlerSetEntries);
+        const uintptr_t e = read_ptr(set + o::kHandlerSetEntries + 8);
+        // The lower bound of the key, as maybe_EventHandlerSet::find.
+        std::uint64_t lo = 0;
+        std::uint64_t n = b != 0 && e > b ? (e - b) / o::kHandlerEntrySize : 0;
+        n = std::min(n, kMaxHandlerEntries);
+        while (n > 0) {
+            const std::uint64_t half = n / 2;
+            if (read<std::uint32_t>(b + (lo + half) * o::kHandlerEntrySize).value_or(0) < key) {
+                lo += half + 1;
+                n -= half + 1;
+            } else {
+                n = half;
+            }
+        }
+        const uintptr_t p = b + lo * o::kHandlerEntrySize;
+        if (b != 0 && p < e && read<std::uint32_t>(p).value_or(0) == key) {
+            const uintptr_t hb = read_ptr(p + o::kHandlerEntryHandlers);
+            if (hb != 0 && hb != read_ptr(p + o::kHandlerEntryHandlers + 8)) {
+                return true;
+            }
+        }
+        set = read_ptr(set + o::kHandlerSetParent);
+    }
+    return false;
+}
+
+// The sizes of an action's handler sets up its chain, as JSON (to check the
+// chain live).
+std::string handler_set_sizes(uintptr_t action) {
+    std::string out = "[";
+    uintptr_t set = action + o::kActionEventHandlers;
+    for (int depth = 0; set != 0 && depth < kMaxHandlerSets; ++depth) {
+        const uintptr_t b = read_ptr(set + o::kHandlerSetEntries);
+        const uintptr_t e = read_ptr(set + o::kHandlerSetEntries + 8);
+        out += std::format("{}{}", depth > 0 ? "," : "",
+                           b != 0 && e >= b ? (e - b) / o::kHandlerEntrySize : 0);
+        set = read_ptr(set + o::kHandlerSetParent);
+    }
+    return out + "]";
+}
 
 int team_of(uintptr_t entity) {
     return read<std::uint16_t>(read_ptr(entity + o::kObjectPositioned) + o::kPositionedTeam)
@@ -542,6 +630,32 @@ void Reader::log_skipped(uintptr_t entity, uintptr_t action, const char* why, fl
     events().write(std::move(e));
 }
 
+void Reader::log_scripted(uintptr_t entity, uintptr_t action,
+                          const std::vector<std::pair<float, std::string>>& named,
+                          const std::vector<bool>& handled, float distance) {
+    std::string path = object_path(entity);
+    if (const auto at = path.rfind('@'); at != std::string::npos) {
+        path.resize(at);
+    }
+    const std::string skill = skill_of(action);
+    if (!logged_skips_.insert(std::format("scripted|{}|{}", path, skill)).second) {
+        return;
+    }
+    std::string list = "[";
+    for (std::size_t i = 0; i < named.size(); ++i) {
+        std::string name;
+        json_string(name, named[i].second);
+        list += std::format("{}{{\"name\":{},\"t\":{:.3f},\"handled\":{}}}", i > 0 ? "," : "",
+                            name, named[i].first, handled[i] ? "true" : "false");
+    }
+    auto e = events().event("scripted_events");
+    e.add("path", path).add("granted_effect", skill).add("distance", distance);
+    e.hex("type", read<std::uint16_t>(action + o::kActionTypeKey).value_or(0));
+    e.raw("events", list + "]");
+    e.raw("handler_sets", handler_set_sizes(action));
+    events().write(std::move(e));
+}
+
 namespace {
 
 // An entity's cell (Positioned's grid), as the geometry code reads it.
@@ -830,7 +944,8 @@ void Reader::read_detached(uintptr_t entity, std::uint32_t id, float distance, d
 // (docs/game/monsters.md "When: time until contact"): the time to its
 // animation's contact event (0xFBBD before "contact", as the game's
 // Action::get_time_until_contact), else to its first melee damage pattern's
-// window (a fraction of the animation; "Melee").
+// window (a fraction of the animation; "Melee"), else to the next of its
+// named events that run scripted handlers ("Scripted events").
 Reader::AttackRead Reader::read_attack(uintptr_t entity, float distance, Attack* out) {
     const uintptr_t actor = index_.find(entity, "Actor");
     const uintptr_t action = read_ptr(actor + o::kActorCurrentAction);
@@ -858,10 +973,11 @@ Reader::AttackRead Reader::read_attack(uintptr_t entity, float distance, Attack*
         return AttackRead::Idle;  // paused
     }
 
-    // The contact event of this animation.
+    // The contact event of this animation, and its other named events.
     float contact = -1.0f;
     float contact_alt = -1.0f;
     uintptr_t contact_event = 0;  // "contact": what OnContact receives
+    std::vector<std::pair<float, std::string>> named;  // by time
     const uintptr_t outer = read_ptr(meta + o::kMetaEvents);
     const uintptr_t outer_end = read_ptr(meta + o::kMetaEvents + 8);
     const auto idx = static_cast<uintptr_t>(*index);
@@ -877,6 +993,10 @@ Reader::AttackRead Reader::read_attack(uintptr_t entity, float distance, Attack*
             } else if (hash == o::kEventContact && contact < 0.0f) {
                 contact = time;
                 contact_event = ev;
+            } else if (hash != o::kEventContact && hash != o::kEventContactAlt) {
+                if (auto name = read_std_string(ev + o::kEventName); name && !name->empty()) {
+                    named.emplace_back(time, std::move(*name));
+                }
             }
         }
     }
@@ -915,6 +1035,30 @@ Reader::AttackRead Reader::read_attack(uintptr_t entity, float distance, Attack*
             break;
         }
     }
+
+    // Else the next of its events that run scripted handlers: a wind-up
+    // whose hits are other actions its handlers start ("Scripted events").
+    float since = 0.0f;  // the scripted event before it, track seconds
+    if (contact < 0.0f && !named.empty()) {
+        bool scripted = false;
+        std::vector<bool> handled;
+        for (const auto& [time, name] : named) {
+            handled.push_back(has_event_handler(action, name));
+            if (!handled.back() || contact >= 0.0f) {
+                continue;
+            }
+            scripted = true;
+            if (time > *pos) {
+                contact = time;
+            } else {
+                since = time;
+            }
+        }
+        log_scripted(entity, action, named, handled, distance);
+        if (contact < 0.0f && scripted) {
+            return AttackRead::Past;
+        }
+    }
     if (contact < 0.0f) {
         return AttackRead::NoContact;
     }
@@ -938,7 +1082,7 @@ Reader::AttackRead Reader::read_attack(uintptr_t entity, float distance, Attack*
             static_cast<float>(read<std::int32_t>(action + o::kActionTargetGrid + 4).value_or(0));
     }
     out->hit_at = now_s() + (contact - *pos) / rate;
-    out->wind_up = contact / rate;
+    out->wind_up = (contact - since) / rate;
     // A geometry spell being cast: its shape where it will land, else the
     // line to its aim.
     const auto type = read<std::uint16_t>(action + o::kActionTypeKey).value_or(0);

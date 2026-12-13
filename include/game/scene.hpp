@@ -77,8 +77,9 @@ struct Pattern {
 
 // A hostile monster's attack under way, before it hits or while it does
 // (docs/game/monsters.md): its current action, timed by its animation's
-// contact event or for a melee swing by its first damage pattern's window;
-// or a delayed geometry hit on its detached list, timed by the clone's
+// contact event, for a melee swing by its first damage pattern's window, or
+// for a wind-up by its next event with scripted handlers ("Scripted
+// events"); or a delayed geometry hit on its detached list, timed by the clone's
 // countdowns ("Geometry attacks").
 struct Attack {
     std::uint32_t id = 0;   // the monster's
@@ -185,6 +186,12 @@ class Reader {
     // An "attack_skipped" event, once an area per monster type, action and
     // reason: an attack under way the danger does not show.
     void log_skipped(std::uintptr_t entity, std::uintptr_t action, const char* why, float distance);
+    // A "scripted_events" event, once an area per monster type and skill: an
+    // action timed by its scripted events, its animation's named events and
+    // which run handlers (`named` by time, `handled` beside it).
+    void log_scripted(std::uintptr_t entity, std::uintptr_t action,
+                      const std::vector<std::pair<float, std::string>>& named,
+                      const std::vector<bool>& handled, float distance);
     // A monster's detached actions: its delayed geometry hits as attacks,
     // the rest logged as "attack_skipped".
     void read_detached(std::uintptr_t entity, std::uint32_t id, float distance, double now);

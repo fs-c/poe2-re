@@ -264,6 +264,16 @@ inline constexpr std::uint32_t kActionTargetGrid = 0x178;    // i32 x, y
 inline constexpr std::uint32_t kActionOrigin = 0x180;        // i32 x, y
 inline constexpr std::uint32_t kActionActiveTime = 0x1D0;    // f32 s
 inline constexpr std::uint32_t kActionLayer = 0x268;  // its byte +0x1A: plays on layer 10
+// An animation event's scripted handlers (monsters.md "Scripted events"): an
+// event handler set, its 88-byte entries sorted on a u32 hash of the
+// handler's name ("on_event_<event>", maybe_type_id_hash), each with a
+// vector of handlers; then its parent's. The action's set is embedded; its
+// parent is the ActiveSkillInstance, itself a set.
+inline constexpr std::uint32_t kActionEventHandlers = 0xA8;
+inline constexpr std::uint32_t kHandlerSetEntries = 0x08;  // begin, end at +0x10
+inline constexpr std::uint32_t kHandlerSetParent = 0x28;
+inline constexpr std::uint32_t kHandlerEntrySize = 88;
+inline constexpr std::uint32_t kHandlerEntryHandlers = 0x10;  // begin, end at +0x18
 // An ActiveSkillInstance's skill: GrantedEffectsPerLevel row -> +0 its
 // GrantedEffects row (Id first) -> +0x50 its ActiveSkills row (Id first) ->
 // +0x18 its ActionTypes row (Id first, the u16 key at +8).

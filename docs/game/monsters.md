@@ -207,6 +207,42 @@ observed contact came 0..35 ms (one frame) after the predicted time, taken at
 the start of the action. Outliers (+0.25..0.45 s) were actions held back (stun,
 a stance change). Melee animations have no `contact` event ("Melee").
 
+### Scripted events
+
+Many big wind-ups are **an action with no hit of its own**: EmptyActionAttack /
+EmptyActionSpell (`Actions::EmptyActionAttack::vftable`, the generic base with
+a few slots; its `maybe_Actions::GenericActionBase::OnStandardEvent` triggers
+nothing) play an animation whose **named events** (`slam1`, `slam2`, `left`,
+`right`, ...) start the actions that hit. Seen with the old probe [0x6b1d2c23]
+(every case it logged): the Salt Golem's `EAASaltGolemFallingRocks` (3.5 s; at
+each `slam1` / `slam2` a `GTSaltGolemFallingRocks` GeometryTrigger and a
+`GASaltGolemFallingRock` clone with a 3.6 s delay appeared on its detached
+list, in the event's frame, the track speed taken into account) and the Sabre
+Spider's `EAAHarvestSpiderLacerate` (at `right` and `left`,
+`GASabreSpiderLacerateRight/Left` clones with a 0.087 s delay; the player was
+hit at the second). So the events' times are the hits', known from the
+action's start; the shape only once the hitting action exists.
+
+How an event reaches them (confirmed from code [0x6b1e2cdf]): the tail of
+`Actions::Action::OnStandardEvent` hashes `"on_event_" + the event's name`
+(`maybe_type_id_hash`, seed 0) and passes it to
+`maybe_Actions::Action::run_event_handlers` with the action's handler set
+(`Action.event_handlers`, re/types.h `EventHandlerSet`): the handlers stored
+under that hash (`maybe_EventHandlerSet::find`), else in the parent's
+(`maybe_EventHandlerSet::find_up_chain`), whose first is the action's
+`ActiveSkillInstance`. The sets are filled from a descriptor's keys:
+`maybe_skill_handlers_parse_key` takes `skill_<GrantedEffects Id>` as one
+skill's handlers, `maybe_parse_event_handler_key` the handler keys
+(`on_event_*`, `on_animation_event_*`, `on_start_action`, `on_end_action`,
+`projectile_on_event_*`, ...); which descriptor owns them (guess: the monster's
+object type) and what a handler does (which skill it starts) are not decoded.
+
+The overlay times such an action by its next event that has handlers (as the
+game looks them up), drawn as a line to its aim, and logs once per monster and
+skill which of its events have them (`scripted_events`). **To confirm live**:
+that the handled events are the hits' (not footsteps, sounds), and that the
+chain is read right (`handler_sets` gives each set's size).
+
 Where it lands, before contact: a ground-targeted action at `Action.target_grid`;
 an entity-targeted one at its target's Positioned grid (`Action.target_entity`;
 the client turns toward it each frame); the origin is `Action.location` when
@@ -681,6 +717,13 @@ unless said):
   event's offset means; the unknown header fields of packet 0x1DA (a timestamp?)
   and its `create_arg`.
 - Whether any monster action plays on layer 10 (`Action.layer`).
+- Scripted events: what a handler does (which skill it starts, so that its
+  shape is known before it hits), and the descriptor the handlers come from.
+  Other wind-ups the overlay does not time yet (attack_skipped
+  [0x6b1e2cdf]): DashToTarget / TableCharge / dash attacks (a leap or charge,
+  no contact event), Melee actions whose animation has no damage pattern
+  (`MeleeAtAnimationSpeed` on some monsters), stance changes before an
+  attack, and a second contact of one animation (only the first is read).
 - Stat names: Stats.dat Ids of 5863, 17077, 17080, 17081, 6420, 5405, and of the
   hostility / reach ids above (row = id - 1).
 - `Melee_variant2`: whether weapon kind 14/81 is a bow/crossbow (log the variant
