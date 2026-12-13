@@ -33,9 +33,9 @@ inline constexpr std::uint32_t kTheGameSlotCount = 13;
 inline constexpr std::uint32_t kSharedPtrSize = 0x10;
 inline constexpr std::uint32_t kTheGameInGameState = 0x90;  // slot 4
 inline constexpr std::uint32_t kGameStateId = 0x209;        // u8, its slot
-// The Esc menu: TheGame's slot 3 is the EscapeState; its builder (0x104dbf0)
-// keeps PauseScreen+0x2C8 at +0xF40 (guess: that the PauseScreen's visible
-// flag says the menu is open).
+// The Esc menu: TheGame's slot 3 is the EscapeState; its builder
+// (States::EscapeState::Activated) keeps PauseScreen+0x2C8 at +0xF40 (guess:
+// that the PauseScreen's visible flag says the menu is open).
 inline constexpr std::uint32_t kTheGameSlotEscape = 3;
 inline constexpr std::uint32_t kEscapeStatePauseScreen = 0xF40;
 inline constexpr std::uint32_t kPauseScreenFromStored = 0x2C8;
@@ -170,7 +170,7 @@ inline constexpr std::uint32_t kSkillManagerSkills = 0x148;
 // A GroundEffect component (monsters.md "Ground effects"): +0x58 GroundEffects
 // row (+0 its GroundEffectTypes row, Id first); the shape in grid cells.
 // Two radius growths, {i32 rate, i32 percent, f32 duration, f32 elapsed}
-// each (GroundEffect::growth_factor 0x20c70b0, scaled_size 0x20cce50).
+// each (GroundEffect::growth_factor, scaled_size).
 inline constexpr std::uint32_t kGroundEffectGrowth = 0x28;
 inline constexpr std::uint32_t kGroundEffectGrowth2 = 0x38;
 inline constexpr std::uint32_t kGroundEffectRow = 0x58;
@@ -268,7 +268,7 @@ inline constexpr std::uint32_t kGeometryCloneTarget = 0x57C;   // origin, vector
 inline constexpr std::uint32_t kAnimatedObject = 0x438;
 inline constexpr std::uint32_t kAnimationControllerSpeed = 0x178;  // f32, global
 // u8: when set and the global speed is not 0, the global speed counts as 1
-// (maybe_Actions::GeometryAttackBase::get_animation_speed 0x1c2af60).
+// (maybe_Actions::GeometryAttackBase::get_animation_speed).
 inline constexpr std::uint32_t kAnimationControllerGlobalAsOne = 0x1D4;
 inline constexpr std::uint32_t kAnimationControllerTrack = 0x180;  // CurrentAnimation
 inline constexpr std::uint32_t kTrackMeta = 0x00;      // AnimationMetadata*
@@ -280,8 +280,9 @@ inline constexpr std::uint32_t kTrackEnd = 0x3C;       // f32 s
 inline constexpr std::uint32_t kTrackIgnoreGlobal = 0x54;  // u8
 inline constexpr std::uint32_t kMetaEvents = 0x10;  // vector<vector<Event*>> by index
 // Melee damage patterns (melee_data.damage_patterns of the animation
-// controller file; parser sub_14206F2D0; confirmed live): a vector sorted on
-// the animation index of 32-byte {u32 index, pad, vector<DamagePattern>}.
+// controller file; parser maybe_Animation::AnimationMetadata::parse_animation;
+// confirmed live): a vector sorted on the animation index of 32-byte
+// {u32 index, pad, vector<DamagePattern>}.
 inline constexpr std::uint32_t kMetaMelee = 0xC0;
 inline constexpr std::uint32_t kMeleeEntrySize = 0x20;
 inline constexpr std::uint32_t kMeleePatterns = 0x08;
@@ -368,7 +369,8 @@ inline constexpr std::string_view kDraw2DAllocVerticesAob =
 // command_arena_alloc(list, bytes): a command appended to a list.
 inline constexpr std::string_view kCommandArenaAllocAob =
     "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 59 08 48 8D 7A 08";
-// The brush's vertex colour (+0x14) from its colours +0 and +0xC (0x2bcf800).
+// The brush's vertex colour (+0x14) from its colours +0 and +0xC
+// (maybe_UI::Brush::update_colour_b).
 inline constexpr std::string_view kBrushUpdateAob =
     "48 83 EC 28 4C 8B D9 8B 09 83 F9 FF 75 ?? 41 39 4B 0C";
 // g_ui_brush, the brush most UI code draws with: `lea rcx, [g_ui_brush]; call`
@@ -381,7 +383,7 @@ inline constexpr std::uint32_t kDraw2DLists = 0xEB0;      // Draw2DCommandList*[
 inline constexpr std::uint32_t kDraw2DListIndex = 0xEC0;  // i32, -1 outside the UIRender task
 inline constexpr std::uint32_t kUiVertexSize = 40;
 inline constexpr std::uint32_t kCommandDraw = 3;  // +4 u32 vertex count
-// The scope every UI drawing is in (ControlManager's render 0x2bd97b0, the
+// The scope every UI drawing is in (maybe_UI::Controls::ControlManager::render, the
 // UIRender task's list 0): command 10, the draw context's begin(&g_ui_brush,
 // float2 scale), command 7 (the target rect), ..., its end(), command 11.
 inline constexpr std::uint32_t kCommandScopeBegin = 10;
@@ -415,7 +417,7 @@ inline constexpr std::uint32_t kMapViewIcons = 0x308;  // begin, end +8, capacit
 inline constexpr std::uint32_t kMapIconSize = 28;
 inline constexpr std::uint32_t kMapIconSeeAll = 0x15;
 // MapView::draw (MapView vslot 47) and what it leaves for the projection of
-// its labels (MapView::draw 0x1a1d9b5..0x1a1e42c): the centre it used
+// its labels (from the middle of MapView::draw): the centre it used
 // (float3), the pixel origin (+0x350 plus +0x358, float2 each), the zoom
 // and the 4x4 row-major matrix: rel = world - (cx, cy, -cz), world z negative
 // up as Positioned::get_world_z (cz the height there, positive up); p = rel * M

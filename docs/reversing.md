@@ -8,13 +8,43 @@ at:
 | `samples/current/PathOfExileSteam.exe.i64` | the IDA database of the build the game runs: where the work happens (renames, comments, prototypes, struct types applied) | no (large, and the game's) |
 | `re/symbols.json` | every name, comment and prototype we gave, by RVA, exported from the database | yes |
 | `re/types.h` | the game's types we know (structs, enums), as C: the source of truth, imported into the database | yes |
-| `docs/game/` | how the game works, by subsystem: how to reach its objects, what is confirmed, what to check live | yes |
+| `docs/game/` | how the game works, by subsystem: how its pieces fit together, what was confirmed live, what is open; by name only | yes |
 
 The database is for working; git is what lasts. A finding goes into the
 database first, then `tools/ida/symbols.py export` writes it out to
 `re/symbols.json`, which is committed with whatever uses it. So a finding is
 reviewable as a diff, survives a lost or rebuilt database, and can be carried
 to the next patch's database (`tools/ida/new_build.sh`).
+
+## What goes where
+
+A patch moves every function and global, and now and then a struct's
+fields. Names survive it: `new_build.sh` carries the database's names and
+comments to the new build, `re/types.h` is checked against it (the
+capture), `include/game/offsets.hpp` is ported. So each fact is written down
+once, where the next build will still find it:
+
+- **A function, global or vtable**: its name in the database, and in its
+  comment what it does and how we know. This is also what someone reading
+  the code in IDA sees.
+- **A struct's layout**: `re/types.h`, each field named and commented
+  (what it holds, how we know); applied into the database.
+- **What the overlay reads**: `include/game/offsets.hpp` (patterns and
+  offsets, each with where it comes from).
+- **How things fit together**: `docs/game/`. The flow across functions, the
+  chains from the globals to the objects, what was confirmed live (with
+  its build) and what is still open. A doc cites functions and globals by
+  their database name and fields as `Struct.field` (`re/types.h`), never
+  an RVA or an offset, and does not repeat what a comment or `re/types.h`
+  already says.
+
+The database's comments follow the same rule: a comment names the function
+or global it mentions (naming it first if need be), not its RVA or IDA's
+`sub_14...`. `tools/check_addresses.py` reports any RVA or IDA auto-name in
+the docs, `re/types.h`, the sources and the exported comments
+(`re/symbols.json`), and any offset in `docs/game/` (the one exception: the
+`kVt*` vtable RVAs in `offsets.hpp`, which `offsets.py` ports). Run it after
+the export, before committing.
 
 ## The database
 
@@ -26,8 +56,9 @@ to the next patch's database (`tools/ida/new_build.sh`).
   build). It is not packed, and its `.pdata` gives exact function bounds.
 - The database keeps the PE's preferred image base `0x140000000`. The game
   runs at another base every start (ASLR; the overlay's `host` `start` event
-  logs it as `image_base`), so **every address we write down, in code, in
-  events and in docs, is an RVA** (`ea - 0x140000000`).
+  logs it as `image_base`), so **an address the overlay logs is an RVA**
+  (`ea - 0x140000000`). Docs and comments do not cite addresses at all (see
+  "What goes where").
 - The build is told by the PE header's `TimeDateStamp` (`image_timestamp` in
   the `start` event; the panel shows it), and names its directory in
   `samples/`.
@@ -55,6 +86,10 @@ that says what it does and **how we know**, one of:
 
 and the build stamp it was established on when that matters, e.g.
 `[0x6b1badc3]`.
+
+IDA cuts a function comment at 1024 characters without a word: keep each
+well below. What a comment would list field by field or value by value
+belongs in `re/types.h` (a struct, an enum), which the comment names.
 
 **Saving.** Save the database after every batch of changes
 (`save_database`), and export (`tools/ida/symbols.py export`) before
@@ -101,9 +136,10 @@ anything is exported and committed.
   (`Game::GameObject::get_component_<Name>`, `Game::Components::<Name>::...`,
   namespaces as the RTTI vocabulary has them: `Sessions::`, `Items::`,
   `Buffs::`, `Stats::`), so their names agree without a renaming pass.
-- Each writes its findings to its own `docs/game/<subsystem>.md`; struct
-  layouts go to `re/types.h` (merged by the main agent, which checks that the
-  file parses: `symbols.py apply_types` reports errors).
+- Each records its findings as "What goes where" says: names and comments
+  in the database, layouts in its own section of `re/types.h` (the main agent
+  checks that the file parses: `symbols.py apply_types` reports errors), how
+  it fits together in its own `docs/game/<subsystem>.md`.
 
 ## After a patch
 

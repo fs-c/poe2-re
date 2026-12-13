@@ -1,6 +1,6 @@
 # The game: a map
 
-What we know about `PathOfExileSteam.exe`, by subsystem. Each file says how its facts are known (`confirmed`/`guess`) and what to check live. RVAs are relative to image base `0x140000000`, and are of build `0x6b1badc3` unless marked otherwise: the names in `re/symbols.json` are carried to each new build, the RVAs in these docs are not (look a name up in the database). Facts checked in the running game say so: **confirmed live [build]**.
+What we know about `PathOfExileSteam.exe`, by subsystem: how the pieces fit together, what was confirmed live, what is open. Names are the database's (`re/symbols.json`), types and fields `re/types.h`'s (`Struct.field`); neither addresses nor offsets are repeated here, since every patch moves them and the names are carried over (docs/reversing.md "What goes where"). Facts checked in the running game say so: **confirmed live [build]**.
 
 | File | Subsystem |
 |---|---|
@@ -63,92 +63,77 @@ Strings are what name code mechanically in this binary.
 
 ## How to reach things
 
-Everything an auto-player reads hangs off two globals. All of it is from the
-code; the live checks are listed in each file.
+Everything an auto-player reads hangs off two globals. The fields named here
+are `re/types.h`'s; `include/game/offsets.hpp` has what the overlay reads of
+them.
 
 ```
-g_the_game (0x4c12098; TheGame::get 0x133fe0)            control-flow.md
-  +0x10..0x20  state stack (as PoE 1)    +0x50  13 state slots, 16 bytes each
-  +0x90        InGameState (slot 4, vtable 0x3662840)
-     +0x290    ClientGameWorld (vtable 0x3920708; +0x4F8 while an area loads)   world.md, entities.md
-        +0x5D0   vector<GameObject*> local players (local co-op: one per player)
-        +0x740   EntityManager: two std::map<u32 id, GameObject*> at +0x10, +0x20
-        +0x940   ClientTileMap: 4 nibble layers of the walk/line-of-sight grid
-     +0x308    UI root (UserInterface_MouseAndKeyboard on PC)    ui.md
-     +0x328    CameraController; Camera embedded at +0xA0 (world -> screen)
-g_session_holder (0x4c120b0)                              actions.md
-  +0x350       Sessions::ClientInstanceGameSession (+0x348: a new one, null in an area)
-     +0x48     vector of Sessions::ClientInstanceSession, one per local player
-                 use_skill (0x24eae00): move, skill, interaction -> packet 0x1B7
-                 +0x188 ClientPlayer, +0x198 ClientActor (both the player entity's)
-                 +0x1B8 Items::InventorySet (the player's inventories)     character.md
-     +0x2270   the world the per-frame tick runs: the InGameState's (+0x290)
+g_the_game (TheGame::get)                                  control-flow.md
+  TheGame.stack_*: the state stack (as PoE 1); TheGame.slots: 13 states by id
+  TheGame.slots[4]: InGameState (States::InGameState::vftable)
+     .world: ClientGameWorld (Game::ClientGameWorld::vftable); .world_loading while an area loads
+        .local_players_*: the local players (local co-op: one each)       entities.md
+        the EntityManager in it (world_get_entity_manager): map_a, map_b, id -> GameObject*
+        .tile_map: ClientTileMap, 4 nibble layers of the walk/line-of-sight grid   world.md
+     .ui_root: the UI root (UserInterface_MouseAndKeyboard on PC, UiRoot)         ui.md
+     .camera_controller: CameraController, .camera (world -> screen)              world.md
+g_session_holder (session_holder_get)                      actions.md
+  SessionHolder.game_session: Sessions::ClientInstanceGameSession (.new_game_session: null in an area)
+     .instance_sessions_*: a Sessions::ClientInstanceSession per local player
+        Sessions::ClientInstanceSession::use_skill: move, skill, interaction -> packet 0x1B7
+        .local_player_component, .local_actor: the player entity's ClientPlayer, ClientActor
+        .inventories: Items::InventorySet, the player's inventories       character.md
+     .world: the world the per-frame tick runs, the InGameState's
 
-GameObject (0x280 bytes, vtable 0x3a7f338)                entities.md
-  +0x08 type resource (+0x08 metadata path, +0x28 GameObjectType: component name -> index)
-  +0x10 components    +0x78 world    +0x88 id    +0x98 Positioned
+GameObject (Game::GameObject::vftable)                      entities.md
+  .type_res: Resource (.path the metadata path, .data the GameObjectType: component name -> index)
+  .components_*    .world    .id    .positioned
   components: Life (pools), Buffs, Stats (stat id = Stats.dat row + 1), Actor
-  (current action; skills at +0x9E0), Player, Positioned, Render, ...
+  (current action, skills), Player, Positioned, Render, ...
 ```
 
-Every link above is **confirmed live [0x6b1c55aa]** (`tools/deploy.sh capture`,
-in an area, paused and moving; 17 of 17 checks):
+**Confirmed live [0x6b1c55aa]**, every link above (`tools/deploy.sh capture`,
+in an area, paused and moving, and in town; 17 of 17 checks). The readings
+are in the fields' comments in `re/types.h` and in the docs named above;
+what they settled:
 
-- The world the game session ticks (`+0x2270`) is the in-game state's (`+0x290`), vtable `Game::ClientGameWorld::vftable`. The derived vtable `0x35da050` is another world's (built by `maybe_States::InGameState::create_world`; what for is open).
-- The game session is at `g_session_holder+0x350`, not `+0x348` as the code that creates it suggested.
-- The player's components are client subclasses where one exists: `ClientPlayer`, `ClientActor`, `ClientInternalStats`; `Life` is `Life`. Its 13 components: Positioned, Stats, Pathfinding, Buffs, Life, Animated, Player, PlayerClass, Inventories, Actor, Render, Targetable, BuffOrbs.
-- Life 104/112, mana 124/124, ES 28/28 matched the game; the pools at `+0x298` and `+0x2E0` read max 30 and 3000 (names open). Stats: three containers deep (65, 181, 299 stats); ids 240/241 held max life/mana.
-- Entity map A holds what is near and alive (18), map B the area's doodads (1089), as PoE 1's awake/sleeping.
-- At rest the player's world position is the centre of its grid cell, `(grid + 0.5) * 250/23`; moving, up to 1.5 cells off.
-- The camera projects the player (z = 0; Render+0x1B0 read 0) to (1280, 668) on 2560x1440: x centred, y 52 px above centre. The sign of z is still open (z was 0).
-- The walk layers are `cols*23/2` bytes by `rows*23` rows (72x75 tiles: 828 x 1725); the player's cell read 5 (open) in all four layers.
-- 122 inventories; id 1 is the 12x5 main inventory. The UI root's 136 children include named panels (`chat_box`, `WorldScreen`, `GenericItemContainer`, ...); `world+0x670` is not the player.
-- In town (17 of 17 again): entity map A held 131 objects (other players' characters, the town's portal), map B 186 doodads, so A is everything active, not only what is near. With the inventory open, the camera put the player at x = 836 rather than the centre: the view shifts for an open panel.
-- UI: the inventory opens as the right open panel (`UI root+0x718`) and is the panel at `+0x748`; the stash opens as the left one (`+0x710`) and is the panel at `+0x750`; the character panel is the panel at `+0x780` and opens left too; the passive tree is the panel at `+0x770`, in neither slot; the vendor's `NPCBuyWindow` (`+0x8C8`) was visible in neither slot. With both side panels open the player is centred again.
-- Camera: Render+0x1B0 goes into the projection as stored (one capture with z 15.6 kept the player at the same screen height as the others; world.md).
-
-## What this says about scope
-
-The foundation an auto-player needs is in reach, and mostly in the same shape
-as PoE 1. Measured against what poe-re does:
-
-- **Seeing the world:**
-  - entities with their components, life/mana/ES and buffs
-  - the walkable grid and line of sight, positions, and the camera's world → screen
-  
-  These are all found. The component getter is byte-identical to PoE 1's AOB.
-- **Acting:**
-  - one game function sends every move, skill and interaction (`use_skill`), so input need not be simulated
-  - the Actor component says whether the player is idle, moving or casting
-  
-  What isn't known yet: the meaning of its flag arguments, and whether it may be called from the overlay's thread, or must be called from the game's (the per-frame Simulation stage of the Job2 graph is the place to hook a tick).
-- **Knowing the game's data:**
-  - all 871 `.dat` tables are reachable by name, with a script that names their code on every build
-  - stats are readable by id
-- **UI:**
-  - the control tree, the visible flag and UI → pixel coordinates are found
-  - which panel is the inventory or the stash, and the hovered item, are not yet
-- **Not looked at:**
-  - quests and areas beyond WorldAreas
-  - trade, stash tabs, crafting
-  - the passive tree
-  - the client's pathfinder internals (its entry point is found)
-  - audio and rendering beyond the camera
+- The world the game session ticks is the in-game state's.
+- The game session is `SessionHolder.game_session`, not `.new_game_session`
+  as the code that creates it suggested.
+- The player's components are client subclasses where one exists
+  (`ClientPlayer`, `ClientActor`, `ClientInternalStats`); its 13 components:
+  Positioned, Stats, Pathfinding, Buffs, Life, Animated, Player, PlayerClass,
+  Inventories, Actor, Render, Targetable, BuffOrbs. Life, mana and ES matched
+  the game; stats are three containers deep (data.md).
+- `EntityManager.map_a` is everything active (the player, its effects, other
+  players, the town's portal), `map_b` the area's doodads, as PoE 1's
+  awake/sleeping.
+- At rest the player's world position is its grid cell's centre (world.md).
+- The camera projects the player to x centred, y 52 px above centre on
+  2560x1440; with a side panel open the view shifts (x = 836 with the
+  inventory open), with both open it is centred again. `Render.z` goes into
+  the projection as stored (world.md).
+- The UI root's open side panels and named panels (inventory, stash,
+  character panel, passive tree, the vendor's window) were found live
+  (`UiRoot`, ui.md).
 
 `tools/deploy.sh capture` (`src/game/capture.cpp`) checks this map against
-the running game: the overlay walks the chains above and writes one `capture`
-event per check (globals, the_game, in_game_state, sessions, local_player,
-components, life, positioned, player, actor, buffs, stats, camera, tile_map,
-entities, ui, inventories), each with what it read and `ok`. Run it after a
-patch (once `include/game/offsets.hpp` is of the new build) and whenever a
-doc's claim is in doubt. Still to capture: buffs (none were on). Actions are too short to capture:
-the overlay logs an `action` event whenever the player's action changes
-(`src/game/scene.cpp`: skill id, the action's vtable, the Actor's state
-flags), so playing normally records them.
+the running game: the overlay walks the chains above and writes one
+`capture` event per check (globals, the_game, in_game_state, sessions,
+local_player, components, life, positioned, player, actor, buffs, stats,
+camera, tile_map, entities, ui, inventories), each with what it read and
+`ok`. Run it after a patch (once `include/game/offsets.hpp` is of the new
+build) and whenever a doc's claim is in doubt. Still to capture: buffs (none
+were on). Actions are too short to capture: the overlay logs an `action`
+event whenever the player's action changes (`src/game/scene.cpp`), so
+playing normally records them.
 
-## Engine facts so far
+## What is not looked at yet
 
-- **Resources:** every file-backed resource goes through one manager.
-  - `resource_manager` (`0x2621ec0`) returns the singleton `g_resource_manager` (`0x4d54ba0`).
-  - Each resource type has its own get-or-create (`resource_get_or_create_Mods`, `0x1705d0`) over one 16-shard cache keyed by `murmur_hash64a` of the UTF-16 path. A resource is refcounted at `+0x3c` and stamped with an epoch at `+0x38`.
-  - A `.dat` table's accessor is a small function: `resource_manager()`, then a typed get-or-create on the table's path (`dat_get_Mods`, `0x14f840`). data.md has the per-table pattern. `tools/ida/mechanical.py` names these pieces for every table (871 tables, 3061 functions) on every build.
+- quests, and areas beyond WorldAreas
+- trade, stash tabs, crafting
+- the passive tree (beyond its panel)
+- the client's pathfinder internals (its entry point is found, world.md)
+- audio
+- whether `use_skill` may be called from the overlay's thread or must run on
+  the game's (actions.md)
