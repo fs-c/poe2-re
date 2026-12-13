@@ -147,7 +147,7 @@ bool prepare_overlay() {
     if (!hook_present_dummies()) {
         return false;
     }
-    hook_game_map();
+    hook_render();
     g_prepare_ms =
         std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
     g_prepared = true;
@@ -218,7 +218,7 @@ bool uninstall_overlay() {
         report(Status::Failed, why);
         return false;
     }
-    game_map_unload();
+    render_unload();
     hooks_release();
     // No frame or window message reaches the log any more.
     g_event_scope.reset();

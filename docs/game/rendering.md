@@ -179,10 +179,11 @@ What the overlay does with the above, each **confirmed live [0x6b1d2c23]**:
   all the game's). The table: `dat_get_MinimapIcons_loaded` (a reference
   kept; its rows: re/types.h "MinimapIcons.dat row"). The area's points of
   interest are `MapView.pois`, added with `see_all` set.
-- **Danger** (docs/game/monsters.md; the panel's "map" tab turns each on or
-  off, saved in the ini as `[poe2-re][map]`), on the large map, its shapes
-  laid on the ground (each point through the projection above at the height
-  of where the shape stands, so circles show as the map's ellipses):
+- **Danger** (docs/game/monsters.md, game/danger.hpp; the panel's "danger"
+  tab turns each on or off and says where, saved in the ini as
+  `[poe2-re][danger]`), on the large map, its shapes laid on the ground (each
+  point through the projection above at the terrain's height there, so
+  circles show as the map's ellipses), the same as "In the world" below:
   - hostile ground effects that are a circle or a ring (the shapes seen
     live; another is logged as `ground_effect` ok false and not drawn), at
     `GroundEffect::scaled_size` of their radius, coloured by their type Id
@@ -191,9 +192,22 @@ What the overlay does with the above, each **confirmed live [0x6b1d2c23]**:
   - hostile monsters' attacks under way, read every frame within 120 cells:
     a melee swing's first damage pattern (cone, rectangle, circle or sector;
     hourglass and crescent not drawn) from the monster towards its aim,
-    filling outwards until the hit; any other attack a line to its aim and
-    a marker there filling up until the hit; amber as it starts, red as it
-    lands;
+    filling outwards until the hit; a delayed geometry hit's circle, cone or
+    rectangle where it lands (monsters.md "Geometry attacks"), filling
+    outwards over its wait, whole and red while it hits; any other attack a
+    line to its aim and a marker there filling up until the hit; amber as it
+    starts, red as it lands, fading out over 0.3 s once past its hit or
+    no longer read (an attack read again, or a newer one of the same
+    monster and skill, as a cast's delayed clone, takes over at once). A geometry spell being cast has its shape drawn
+    where it will land from its start (monsters.md "Geometry attacks": the
+    row's kinds of point; one not read keeps the line). What is under way but not drawn is logged once
+    an area per monster, action and reason (`attack_skipped`), each
+    geometry skill once with its shape, sizes and kinds of point
+    (`geometry`); and for each skill whose hit could reach the player what
+    it took (`hit_taken`, monsters.md "Damage");
+  - hostile projectiles in flight (monsters.md "Projectiles"): a corridor
+    their width (`Positioned.object_size`) from where each is to where it
+    will be in a second, flying on as it moves now, fading out ahead;
   - the monsters' reach (off by default): a faint ring of their variety's
     maximum attack distance plus their size.
   Not validated on screen yet: the melee patterns' size and orientation
@@ -204,6 +218,22 @@ What the overlay does with the above, each **confirmed live [0x6b1d2c23]**:
   zoom is the game's times a factor, written before each draw and left there;
   the game's value goes back on unload (taken as the game's again whenever
   the field is not what we left).
+
+## In the world (game/world_view.hpp)
+
+The danger above is also drawn on the ground where it is, in the game's own
+frame:
+
+- **Where a world point is on screen**: as the game's world-anchored UI
+  takes it (`entity_world_to_ui_pixels`, confirmed by code): world.md's
+  `camera_world_to_screen` on the camera embedded in the in-game state's
+  camera controller (`CameraController.camera`, what the UI's callers of
+  `camera_world_to_screen` pass), minus `g_ui_viewport_rect`'s left and top.
+  A ground point's z is minus the terrain's height there.
+- **When**: before `maybe_InGameState::render_ui` (InGameState vslot 4, the
+  UIRender task, list 1 current), in a scope of our own as the map's shapes
+  are: under all of the game's UI (life bars, labels, panels, the map).
+  Not depth-tested: walls and objects do not hide it.
 
 ## Debug drawing (what is left in the retail build)
 
@@ -225,6 +255,6 @@ What the overlay does with the above, each **confirmed live [0x6b1d2c23]**:
 |---|---|---|---|
 | Marks on the game's own map | entries appended to `MapView.icons` after `MapView::draw` (above) | the game's icons (MinimapIcons atlas), its fog, clipping, on both maps | no colour of our own |
 | Our own shapes on the map | a scope of our own after `MapView::draw` (in use, above) | any shape and colour, with the game's map and under the game's windows | not clipped to the corner map |
-| Shapes "in the world" (paths, highlights) | camera-project (as now), record draw2d_* in a scope of our own from the UIRender task (live: works from a hook on TheGame's render, after it) | drawn in the game's frame (no lag against the world), in the UI pass | no depth: under walls/objects only by drawing order |
+| Shapes "in the world" (paths, highlights) | the camera's projection, a scope of our own before `render_ui` (in use, "In the world") | drawn in the game's frame, in the UI pass, under the game's UI | no depth: over walls and objects |
 | Depth-tested world drawing | none in the game; would mean our own D3D12 draw in the game's frame with its depth buffer | true occlusion | large: find the pass, the depth target, the command list |
 | The panel (ImGui) | stays at Present | text, input, textures work | a native look would mean the game's controls (factory, .ui files) |

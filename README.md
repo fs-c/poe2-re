@@ -55,7 +55,11 @@ monsters by rarity (dots, a unique a gem; dimmer asleep, fading where last
 seen), chests not opened by rarity and other things to use (a ring). The
 game holds only what is near the player, so marks are remembered once it
 lets them go: icons and chests until the player comes back near and finds
-them gone, monsters for a minute. Ctrl+wheel zooms the map drawn last (the
+them gone, monsters for a minute. The danger near the player (monsters'
+attacks under way, hostile ground effects, monsters' reach; the panel's
+"danger" tab) shows on the large map and on the ground in the world
+itself, under the game's UI (`src/game/danger.cpp`, `src/game/world_view.cpp`).
+Ctrl+wheel zooms the map drawn last (the
 large one when open), out past the game's own zoom. What it shows is read
 on the Present thread (`src/game/scene.cpp`), which also logs an `area`
 event on every area change, an `action` event whenever the player's action

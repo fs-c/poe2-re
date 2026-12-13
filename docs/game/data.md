@@ -138,6 +138,20 @@ container is a `StatOverlay`, whose parent is another `StatOverlay`, whose paren
 `StatContainer` (65, 181 and 299 stats); ids 240/241 held max life/mana (112/124). The overlay
 walks this chain by vtable (`src/game/capture.cpp`).
 
+### Calculated stats
+
+Many stats are calculated from others (a monster's `main_hand_minimum_physical_damage`
+from its level and DefaultMonsterStats, the player's final resistances, the
+character sheet's `display_*` and `estimate_*` stats). Each such stat has a
+calculator: static initialisers register ~5000 with
+`maybe_stats_register_calculator` (stat id, function, the stats it depends
+on) into `g_stat_calculators`, and `maybe_stats_container_recalculate` runs one
+and stores its value in the container's entries. So **a container holds its
+calculated stats' current values**: reading them is reading the game's
+result. A skill's stats are a StatOverlay over its owner's (a monster's
+skills hold only what differs). Names: a StatContainer's `stats_dat`
+(`src/game/stats.cpp` builds the name → id map from it once).
+
 ## Open questions / to confirm live
 
 - The resource manager walk: find `Data/Balance/Stats.dat` by hash in its shard, check

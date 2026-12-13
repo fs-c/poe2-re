@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <format>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -898,6 +899,189 @@ void monsters(Tally& t, const Found& f) {
     });
 }
 
+// Stat containers as JSON, each once by address: its class, its parent's
+// address and its own stats by name (data.md "Stats"). Names come from the
+// first StatContainer's Stats.dat; `why` collects what did not read.
+class StatDump {
+   public:
+    // The container at `c` and its parents; their address ("0x..").
+    std::string add(uintptr_t c, std::string& why) {
+        const std::string key = std::format("\"0x{:x}\"", c);
+        // Names first: from the chain's StatContainer.
+        for (uintptr_t r = c; r != 0 && rows_ == 0;) {
+            const std::uint32_t vt = vt_rva(r);
+            if (vt == o::kVtStatContainer) {
+                names_from(r, why);
+                break;
+            }
+            r = vt == o::kVtStatOverlay ? read_ptr(r + o::kStatOverlayParent) : 0;
+        }
+        for (int depth = 0; c != 0 && depth < 8 && !done_.contains(c); ++depth) {
+            done_.insert(c);
+            const std::uint32_t vt = vt_rva(c);
+            std::uint32_t at = 0, size = 0, value = 0, parent = 0;
+            if (vt == o::kVtStatOverlay) {
+                at = o::kStatOverlayPairs, size = 8, value = 4, parent = o::kStatOverlayParent;
+            } else if (vt == o::kVtStatContainer) {
+                at = o::kStatEntries, size = o::kStatEntrySize, value = o::kStatEntryValue;
+                parent = o::kStatParent;
+            } else {
+                why += std::format("a stat container of class 0x{:x}; ", vt);
+                break;
+            }
+            const uintptr_t b = read_ptr(c + at);
+            const uintptr_t en = read_ptr(c + at + 8);
+            const std::uint64_t n = b != 0 && en >= b ? (en - b) / size : 0;
+            std::string stats = "{";
+            for (std::uint64_t i = 0; i < n && i < 4096; ++i) {
+                const auto id = read<std::int32_t>(b + i * size).value_or(0);
+                const auto v = read<std::int32_t>(b + i * size + value).value_or(0);
+                stats += std::format("{}{}:{}", i ? "," : "", json_quoted(name(id)), v);
+                ids_.emplace(name(id), id);
+            }
+            const uintptr_t up = read_ptr(c + parent);
+            out_ += std::format("{}\"0x{:x}\":{{\"vt\":\"0x{:x}\",\"parent\":\"0x{:x}\",\"stats\":{}}}}}",
+                                out_.empty() ? "" : ",", c, vt, up, stats);
+            c = up;
+        }
+        return key;
+    }
+    [[nodiscard]] std::string json() const { return "{" + out_ + "}"; }
+    // The ids of the stats written, by name.
+    [[nodiscard]] std::string ids() const {
+        std::string out = "{";
+        for (const auto& [n, id] : ids_) {
+            out += std::format("{}{}:{}", out.size() > 1 ? "," : "", json_quoted(n), id);
+        }
+        return out + "}";
+    }
+
+   private:
+    void names_from(uintptr_t container, std::string& why) {
+        if (rows_ != 0) {
+            return;
+        }
+        const uintptr_t table = read_ptr(read_ptr(container + o::kStatStatsDat) + o::kResourceData);
+        const uintptr_t b = read_ptr(table);
+        const uintptr_t e = read_ptr(table + 8);
+        if (b == 0 || e <= b || (e - b) % o::kStatsRowSize != 0 ||
+            read_wcstr(read_ptr(b)).value_or("") != "level") {
+            why += "Stats.dat's rows (row 0 is not \"level\"); ";
+            return;
+        }
+        rows_ = b;
+        count_ = (e - b) / o::kStatsRowSize;
+    }
+    [[nodiscard]] std::string name(std::int32_t id) const {
+        if (rows_ == 0 || id < 1 || static_cast<std::uint64_t>(id) > count_) {
+            return std::format("#{}", id);
+        }
+        return read_wcstr(read_ptr(rows_ + (id - 1) * o::kStatsRowSize), 128)
+            .value_or(std::format("#{}", id));
+    }
+
+    std::set<uintptr_t> done_;
+    std::map<std::string, std::int32_t> ids_;
+    std::string out_;
+    uintptr_t rows_ = 0;
+    std::uint64_t count_ = 0;
+};
+
+// What the damage estimate reads (monsters.md "Damage"): the nearest hostile
+// monster's own stats and each of its skills' (set 0 and the additional
+// sets), and the player's, all with their parents.
+void damage_stats(Tally& t, const Found& f) {
+    check(t, "damage_stats", [&](Event& e, std::string& why) {
+        if (!need(f.world, "the world", why) || !need(f.player, "the player", why) ||
+            !f.has_position) {
+            why = why.empty() ? "needs the player's position" : why;
+            return false;
+        }
+        const auto team_of = [](uintptr_t go) {
+            return read<std::uint16_t>(read_ptr(go + o::kObjectPositioned) + o::kPositionedTeam)
+                       .value_or(0) &
+                   0x7FFF;
+        };
+        ComponentIndex index;
+        std::vector<std::pair<std::uint32_t, uintptr_t>> nodes;
+        map_values(f.world + o::kWorldEntityManager + o::kEntityMapA, 100000, &nodes);
+        // The nearest of each monster type (its path without the level), up to 8.
+        std::map<std::string, std::pair<double, uintptr_t>> nearest;
+        for (const auto& [id, go] : nodes) {
+            if (index.find(go, "Monster") == 0 || team_of(go) == team_of(f.player) ||
+                index.find(go, "Actor") == 0) {
+                continue;
+            }
+            const auto life =
+                read<std::int32_t>(index.find(go, "Life") + o::kLifeLife + o::kPoolCurrent);
+            const uintptr_t pos = read_ptr(go + o::kObjectPositioned);
+            const auto gx = read<std::int32_t>(pos + o::kPositionedGrid);
+            const auto gy = read<std::int32_t>(pos + o::kPositionedGrid + 4);
+            if (!life || *life <= 0 || !gx || !gy) {
+                continue;
+            }
+            const double d = std::hypot(*gx - f.grid_x, *gy - f.grid_y);
+            std::string path = object_path(go);
+            path.resize(std::min(path.size(), path.rfind('@')));
+            if (auto [it, fresh] = nearest.try_emplace(path, d, go); !fresh && d < it->second.first) {
+                it->second = {d, go};
+            }
+        }
+        std::vector<std::tuple<double, std::string, uintptr_t>> picked;
+        for (const auto& [path, at] : nearest) {
+            picked.emplace_back(at.first, path, at.second);
+        }
+        std::ranges::sort(picked);
+        picked.resize(std::min<std::size_t>(picked.size(), 8));
+        const auto stats = f.components.find("Stats");
+        if (stats == f.components.end() || !need(stats->second, "the player's Stats", why)) {
+            return false;
+        }
+        StatDump dump;
+        e.raw("player", dump.add(read_ptr(stats->second + o::kStatsContainer), why));
+        if (picked.empty()) {
+            why += "no hostile monster alive in the active entity map; ";
+            e.raw("containers", dump.json());
+            e.raw("ids", dump.ids());
+            return false;
+        }
+        std::string monsters = "[";
+        for (const auto& [d, path, monster] : picked) {
+            std::string skills = "[";
+            const uintptr_t manager = index.find(monster, "Actor") + o::kActorSkillManager;
+            const uintptr_t b = read_ptr(manager + o::kSkillManagerSkills);
+            const uintptr_t en = read_ptr(manager + o::kSkillManagerSkills + 8);
+            bool first = true;
+            for (uintptr_t p = b; b != 0 && p < en && (p - b) / 16 < 64; p += 16) {
+                const uintptr_t skill = read_ptr(p);
+                const uintptr_t granted = read_ptr(read_ptr(skill + o::kAsiGrantedEffectPerLevel));
+                if (granted == 0) {
+                    continue;  // a built-in
+                }
+                std::string sets = "[";
+                const uintptr_t sb = read_ptr(skill + o::kAsiStatSets);
+                const uintptr_t se = read_ptr(skill + o::kAsiStatSets + 8);
+                for (uintptr_t q = sb; sb != 0 && q < se && (q - sb) / 16 < 16; q += 16) {
+                    sets += (q != sb ? "," : "") + dump.add(read_ptr(q), why);
+                }
+                skills += std::format(
+                    "{}{{\"granted_effect\":{},\"stats\":{},\"sets\":{}]}}", first ? "" : ",",
+                    json_quoted(read_wcstr(read_ptr(granted), 128).value_or("?")),
+                    dump.add(read_ptr(skill + o::kAsiStats), why), sets);
+                first = false;
+            }
+            monsters += std::format(
+                "{}{{\"path\":{},\"distance\":{},\"stats\":{},\"skills\":{}]}}",
+                monsters.size() > 1 ? "," : "", json_quoted(path), num(d, 0),
+                dump.add(read_ptr(index.find(monster, "Stats") + o::kStatsContainer), why), skills);
+        }
+        e.raw("monsters", monsters + "]");
+        e.raw("containers", dump.json());
+        e.raw("ids", dump.ids());
+        return why.empty();
+    });
+}
+
 // `n` bytes at `at` as hex ("" when unreadable).
 std::string hex_bytes(uintptr_t at, std::size_t n) {
     std::vector<std::uint8_t> b(n);
@@ -1187,6 +1371,7 @@ int capture() {
     entities(t, f);
     map_entities(t, f);
     monsters(t, f);
+    damage_stats(t, f);
     nearby(t, f);
     ui(t, f);
     inventories(t, f);

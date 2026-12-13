@@ -9,11 +9,12 @@
 //   dx11.cpp        drawing it with D3D11
 //   dx12.cpp        drawing it with D3D12 (the game's command queue found)
 //   input.cpp       the game window's subclass: input to ImGui, Ctrl+wheel to the game's map
-//   game_map_hook.cpp  the game map's hooks (game/game_map.hpp)
+//   render_hooks.cpp   the hooks on the game's render tasks: the game map's
+//                      (game/game_map.hpp), the world view's (game/world_view.hpp)
 //
 // Threads: the loader's remote threads (prepare, start, uninstall), the
 // game's render thread (Present), its window thread (the window procedure),
-// its render tasks on Job2 workers (the game map's hooks).
+// its render tasks on Job2 workers (the render hooks).
 
 #include "base/event_log.hpp"
 #include "host/crash.hpp"
@@ -164,13 +165,14 @@ void dx12_after_fault();
 void dx12_drop_buffers();
 void dx12_shutdown();
 
-// ---- game_map_hook.cpp -----------------------------------------------------
+// ---- render_hooks.cpp ------------------------------------------------------
 
-// The minimap's reveal flush and MapView::draw, planned as hooks for the
-// game map (logged; left out when the game is another build).
-void hook_game_map();
+// The minimap's reveal flush and MapView::draw for the game map, the
+// in-game state's render_ui for the world view, planned as hooks (logged;
+// left out when the game is another build).
+void hook_render();
 // Once no thread is in a hook: what the game map changed in the game put back.
-void game_map_unload();
+void render_unload();
 
 // ---- input.cpp -------------------------------------------------------------
 

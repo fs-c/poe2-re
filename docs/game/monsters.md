@@ -241,9 +241,57 @@ event): it plays the telegraph effect (`PlayEffectInternal`, a client
 scaled to the size but carrying neither shape nor time), then hits at once
 (`maybe_Actions::GeometryAttackBase::DoHit`) when there is no delay or duration, else **clones itself and
 detaches the clone** (`Actions::Action::detach`) onto the performer's detached
-list. The clone (`is_delayed_clone`) holds where (`hit`) and when: time left =
-`delay - elapsed` (guess: the FrameMove that advances `elapsed` is not
-decoded), or a sweep over `duration`.
+list. The clone (`is_delayed_clone`) holds where (`hit`) and when
+(confirmed from code: `Actions::GeometryAttackBase::channel_frame_move`, the
+clone's step from `Actions::GeometryAttack::FrameMove`): it first waits
+`GeometryAttackAction.duration` (counted down, nothing else meanwhile), then
+counts down `GeometryAttackAction.delay`, hitting every `tick` and as it
+reaches 0, each object once (a sweep or a growing area over that period);
+then it ends (unless `expanding`: one hit after the wait). So the first hit
+comes when `duration` reaches 0.
+
+Where it lands is `maybe_Actions::GeometryAttackBase::GetTargetData`'s, at
+contact: the centre, and a direction from a "from" point to a "to" point,
+each a kind of point named by the row (`GeometryAttackRow.centre_kind`,
+`.from_kind`, `.to_kind`; `CalculateCentrePosition`, `CalculateFromDirection`,
+`CalculateToDirection`, confirmed from code): 2 self (the centre: the
+owner's cell; from / to: `Action.location` when `flags & 0x2000`, else the
+performer's), 4 the target cell kept at the start
+(`Actions::GeometryAttackBase::OnStartAction` keeps the origin and
+`Action.target_grid`), 5 the target entity's cell now, 11 the owner's
+current action's `target_grid`, 12 the location or the performer; 3 and 10
+the "contact" event's offset (`AnimationEvent.contact_offset`) and second
+offset (`.second_offset`, unused when all zero) from the owner, moved as the
+location or the performer is from the owner (`maybe_Actions::place_event_offset`,
+`maybe_Actions::event_second_offset`); 6 adds the terrain's offset (not read
+by the overlay); 1, 7, 8, 9 log "not implemented".
+
+An offset is placed as `maybe_Positioned::place_offset` does (confirmed from
+code): x negated when the owner is flipped (`Positioned.flags` bit 5); times
+the animation's scale (`AnimationController.descriptor`'s) when the event's
+`type` is 0; x and y times `Positioned.scale`'s x and y, then turned by
+`Positioned.orientation` and scaled by the PositionedType's scale times
+`scale`'s z, from the centre of the owner's cell; the cell it falls in. The
+Chimera's slam, wind blast and frost breath (Chimeral Wetlands) are such
+rows: the centre at the contact offset, the cone from the second offset to
+it. A zero direction falls back to the performer's
+facing; the row can add a random offset (`GeometryAttackRow.origin_offset`)
+and a rotation (`.extra_rotation`, degrees). So a cast's shape is known from its start, before contact: the
+overlay draws it there.
+
+Where and how large, as the hit (`Actions::GeometryAttackBase::GenerateCallback`)
+takes them: a circle about `hit.origin` (grid) of `get_radius`; a rectangle
+from the origin along the direction, `get_length` (else the radius) by
+`get_width`; a cone of `get_cone_angle` (its whole width, radians) about the
+direction. The overlay calls these getters once per clone (they read the
+skill's stats; the area-of-effect maths is `maybe_Actions::Action::get_area_radius_percent`'s).
+**confirmed live [0x6b1e2cdf]** that these clones are what the monsters' delayed hits are: Sandswept
+Marsh's mortar impacts (`GSRottingRamGiantVomitImpact`, `GSDredgeMortarImpact`)
+and the "burning ground on death" modifier's explosion
+(`GSMonsterModBurningGroundNovaOnDeath`, cast by
+`Metadata/Monsters/MonsterMods/GroundOnDeath/BurningGroundDaemon`), each a
+GeometrySpell clone on its caster's detached list; the mortar shell before it
+is a detached `MonsterProjectileSpell` (0x8227).
 
 ### Melee
 
@@ -278,8 +326,13 @@ patterns are enough.
   itself; its effect (`maybe_Actions::DonutCircle::spawn_effect`) has a
   hard-coded radius of 26 cells × area% / 100, and its hits come from that
   effect's events (not decoded).
-- **GeometryTrigger** (`Actions::GeometryTrigger::Trigger`): its row has a
-  GroundMarker column (schema), by name a ground telegraph; not decoded.
+- **GeometryTrigger** (`Actions::GeometryTrigger::Trigger`): detaches onto
+  the caster's detached list and keeps a ground marker object (the row's
+  GroundMarker, a telegraph) until it fires: `maybe_Actions::GeometryTrigger::on_hit`
+  (the virtual `maybe_Actions::GeometryAttackBase::DoHit` calls) triggers its
+  geometry spell, whose delayed clones then show as geometry attacks, and
+  ends the marker. When it fires (the row's timing) is not decoded, so the
+  cast before is not drawn.
 - **SingleGroundLaser** (`Actions::SingleGroundLaser::FrameMove`), **TriggerBeam**,
   **ExpandingPulse**, the slams: row found as above, shapes not decoded.
 - **MonsterMortar / MortarInCone / MonsterProjectile***: the row as above; where
@@ -385,6 +438,72 @@ monsters (0) against players (1), not in general (teams 2..119 are hostile to 1,
 128..255 allied with it). A reader should take the matrix from the image
 through an AOB of the code that reads it.
 
+## Damage
+
+How much a hit takes off the player. The client does not compute a monster's
+hit: `Game::Components::Actor::ProcessDamagePackageInternal` applies a
+damage package the server computed (knockback, effects), and
+`Actions::MeleeAttackAction::PredictDamage` only predicts whom a swing hits.
+But the client keeps every entity's and skill's stats, calculated ones
+included (data.md "Calculated stats"), and has the game's formulas for
+the hit chance and armour. The overlay's estimate (`src/game/damage.cpp`):
+
+- **The hit**: the action's stats (its skill's stat set `Action.stat_set`;
+  `Actions::Action::get_stats`; the override stack is not read). An attack's
+  damage is calculated there: `main_hand_minimum_<type>_damage` /
+  `main_hand_maximum_<type>_damage` for physical, fire, cold, lightning and
+  chaos; crits `main_hand_critical_strike_chance` (1/100 %) and
+  `main_hand_critical_hit_damage_bonus` (%). Seen live [0x6b1e2cdf]: a level
+  39 monster's 86..128 physical is its level's base damage times
+  `monster_base_relative_offensiveness` (125 %), ± `monster_base_damage_range`
+  (20 %). **Spells hold no damage stats on the client** (a fireball, its
+  impact, a mortar: flags, radius, projectile counts only): the server
+  sends a skill's stats when it creates it (`maybe_read_skill_created`:
+  {id, value} pairs into the skill's StatOverlays) and leaves spells'
+  damage out; the client resolves no skill level itself
+  (EffectivenessCostConstants is read by its loader only).
+- **A spell's base damage**: the skill's data rows come in the same packet
+  (`maybe_read_skill_level_ref`, `maybe_read_stat_set_level`) and the
+  ActiveSkillInstance keeps them (`ActiveSkillInstance.stat_set_level`, the
+  additional sets' at `.stat_set_levels_begin`): its
+  GrantedEffectStatSetsPerLevel row (`Loaders::GrantedEffectStatSetsPerLevel`,
+  180 bytes, its layout confirmed by the row fixup) holds the float stats
+  (`spell_minimum_base_<type>_damage`, ...), their values and their values
+  resolved at the row's level, and the additional stats with values. How
+  the server scales those by the monster is **not confirmed**: the
+  monster's calculated stats hold its level's reference damage
+  (`character_sheet_reference_physical_damage` / `_elemental_` / `_chaos_`),
+  `monster_base_relative_offensiveness` and `combined_elemental_damage_+%_final`
+  (`non_player_minion_elemental_damage_+%_final_from_monster_level`). The
+  overlay's candidate is the row's resolved damage as it stands, logged with
+  those numbers (`hit_taken`'s `basis`) and not used as known; spells are
+  taken as never evaded.
+- **Hit chance** against the player: `maybe_stats_chance_to_hit_player`,
+  1 − 0.95 × evasion / (evasion + 4 × accuracy), at least 1 − the maximum
+  chance to evade (the calculators use it when the attacker has
+  `display_hit_chance_estimates_against_player`; else
+  `maybe_stats_chance_to_hit`, 1.25 × accuracy / (accuracy + 0.3 × evasion)).
+  The cap's default is the game constant `DefaultMaxEvadeChancePercent`; the
+  overlay reads the player's `maximum_chance_to_evade_%`.
+- **Armour** (physical): `maybe_stats_armour_reduction`, armour / (armour +
+  10 × the hit), at most `maximum_physical_damage_reduction_%`, minus the
+  attacker's penalty stats (not read). Confirmed live by the monsters'
+  `estimate_mitigated_main_hand_*_physical_damage` (86 → 59 and 128 → 98
+  against 389 armour).
+- **Resistances**: the player's `<type>_damage_resistance_%` (capped).
+- Not counted yet: block, damage taken modifiers, penetration, the
+  attacker's skill-specific "more" multipliers unless they show in its
+  calculated stats, energy shield's order (life and energy shield are taken
+  together).
+
+`hit_taken` events check it live: for each monster's skill whose hit could
+reach the player, what the player's life and energy shield lost from its
+first hit until a moment after its last (its projectile's flight for a
+projectile), hits whose windows overlap taken together (`hits`), beside the
+estimate of one hit. The capture's `damage_stats` check dumps the stats
+behind it: the player's, and the nearest hostile monsters' with each skill's
+stat sets, by name.
+
 ## On the ground
 
 ### Ground effects
@@ -433,6 +552,18 @@ Positioned, and the velocity from frame-to-frame deltas (Positioned's speed and
 destination fields are guesses). Mortar shells are projectiles: the landing
 point is the action's target, the time the flight (ballistic state in the
 ActionProjectile: `ApplyForceToBallistic`, `DoBallisticBounce`).
+
+How it moves (confirmed from code): `Actions::ActionProjectile::MoveProjectile`
+moves the projectile (its GameObject, kept by the action) to a cell through
+`Game::Components::Positioned::MoveTo`, which starts a movement segment
+(`maybe_movement_start_segment`): `Positioned.move_speed`, `.move_length`
+(grid) and `.move_time` (length / speed). The segment keeps its endpoints
+per major axis (swapped when y is), so the overlay does not read them: it
+takes the velocity from the positions the projectile moves to (only frames
+where the game moved it), and logs the first projectile of each type an
+area (`projectile`: the measured speed and position beside the segment's
+speed, length, time, `move_elapsed` and `Positioned.destination`) so that
+those fields can be confirmed live.
 
 ### Detached actions, hazards, lasers, beams
 

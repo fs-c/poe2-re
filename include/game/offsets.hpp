@@ -47,6 +47,9 @@ inline constexpr std::uint32_t kInGameWorldLoading = 0x4F8;  // the next area's,
 inline constexpr std::uint32_t kInGameUiRoot = 0x308;  // valid while the byte at +0x318 is set
 inline constexpr std::uint32_t kInGameUiRootValid = 0x318;
 inline constexpr std::uint32_t kInGameCameraController = 0x328;
+// maybe_InGameState::render_ui (InGameState vslot 4, the UIRender task):
+// the state's UI (rendering.md "How a frame's UI gets drawn").
+inline constexpr std::uint32_t kInGameRenderUiSlot = 4;
 // What the minimap has revealed (world.md "Minimap"): a MinimapVisibility.
 inline constexpr std::uint32_t kInGameMinimapVisibility = 0x5A0;
 
@@ -122,6 +125,14 @@ inline constexpr std::uint32_t kPositionedTeam = 0x1E0;
 inline constexpr std::uint32_t kPositionedTerrainHeight = 0x448;  // 0x7FFFFFFF unset
 inline constexpr std::uint32_t kPositionedGrid = 0x44C;           // i32 x, y
 inline constexpr std::uint32_t kPositionedWorld = 0x4B4;          // f32 x, y
+// How the game places an offset from an object (maybe_Positioned::place_offset):
+// mirrored when flipped, scaled, turned by its orientation.
+inline constexpr std::uint32_t kPositionedType = 0x158;          // PositionedType*
+inline constexpr std::uint32_t kPositionedTypeScale = 0x78;      // f32
+inline constexpr std::uint32_t kPositionedFlags = 0x1E4;         // u32
+inline constexpr std::uint32_t kPositionedFlipped = 0x20;
+inline constexpr std::uint32_t kPositionedOrientation = 0x454;   // f32 radians
+inline constexpr std::uint32_t kPositionedScale = 0x474;         // f32 x, y, z
 inline constexpr float kWorldPerGrid = 250.0f / 23.0f;
 inline constexpr float kWorldZPerHeight = -7.8125f;
 // MinimapIcon (world.md "Minimap"): its MinimapIcons.dat row (Id at +0), and
@@ -162,6 +173,16 @@ inline constexpr std::uint32_t kVarietyLifeMultiplier = 0x11C;    // i32
 inline constexpr std::uint32_t kVarietyAttackSpeed = 0x120;       // i32
 inline constexpr std::uint32_t kVarietyBossHealthBar = 0x303;     // u8
 inline constexpr std::uint32_t kPositionedSize = 0x1F8;           // i8, cells
+// Positioned's movement segment (maybe_movement_start_segment, from MoveTo):
+// f32 speed, length (grid), length / speed (s), and +0x78 (guess: the time
+// elapsed on it; set 0 at the start).
+inline constexpr std::uint32_t kPositionedMover = 0x210;
+inline constexpr std::uint32_t kMoverSpeed = 0x68;
+inline constexpr std::uint32_t kMoverLength = 0x6C;
+inline constexpr std::uint32_t kMoverTime = 0x70;
+inline constexpr std::uint32_t kMoverElapsed = 0x78;
+// Positioned.destination (grid, while moving; its axes to confirm live).
+inline constexpr std::uint32_t kPositionedDestination = 0x248;
 // The ClientActor's skills: +0x9E0 ActiveSkillManager, its +0x148/+0x150
 // vector of 16-byte shared_ptr<ActiveSkillInstance>.
 inline constexpr std::uint32_t kActorSkillManager = 0x9E0;
@@ -230,11 +251,14 @@ inline constexpr std::uint16_t kActionTypeMove = 0x2909;
 inline constexpr std::uint32_t kActorAnimationController = 0x240;
 inline constexpr std::uint32_t kActorDetachedActions = 0x280;  // vector<Action*>
 inline constexpr std::uint32_t kActionSkill = 0xF8;  // ActiveSkillInstance*
+inline constexpr std::uint32_t kActionStatSet = 0x1CC;  // u8: which of the skill's stat sets
 inline constexpr std::uint32_t kActionId = 0x124;    // u16, the server's
 inline constexpr std::uint32_t kActionCompletionPoint = 0x150;  // i32
 inline constexpr std::uint32_t kActionFlags = 0x158;            // u16
 inline constexpr std::uint16_t kActionFlagEnded = 0x20;
 inline constexpr std::uint16_t kActionFlagOrigin = 0x2000;  // kActionOrigin holds it
+inline constexpr std::uint32_t kActionOwner = 0x160;      // Actor*
+inline constexpr std::uint32_t kActionPerformer = 0x168;  // Actor*
 inline constexpr std::uint32_t kActionTargetEntity = 0x170;  // GameObject*
 inline constexpr std::uint32_t kActionTargetGrid = 0x178;    // i32 x, y
 inline constexpr std::uint32_t kActionOrigin = 0x180;        // i32 x, y
@@ -257,11 +281,43 @@ inline constexpr std::uint32_t kGeometryRowDelayMs = 0x24;   // i32
 inline constexpr std::uint32_t kGeometryRowShape = 0x28;     // i32: 1 circle, 2 cone, 3 rect, 4, 5
 inline constexpr std::uint32_t kGeometryRowAngle = 0x71;     // i32 degrees
 inline constexpr std::uint32_t kGeometryRowDurationMs = 0x152;  // i32
-inline constexpr std::uint32_t kGeometryCloneDelayed = 0x548;  // i32, 1
-inline constexpr std::uint32_t kGeometryCloneDelay = 0x564;    // f32
-inline constexpr std::uint32_t kGeometryCloneElapsed = 0x568;  // f32
-inline constexpr std::uint32_t kGeometryCloneDuration = 0x574;  // f32
-inline constexpr std::uint32_t kGeometryCloneTarget = 0x57C;   // origin, vector (i32 x, y each)
+// Where its shape stands and points (maybe_Actions::GeometryAttackBase::GetTargetData):
+// i32 kinds of point for the centre (CalculateCentrePosition), the direction's
+// from (CalculateFromDirection) and to (CalculateToDirection); direction = to - from.
+inline constexpr std::uint32_t kGeometryRowCentre = 0x2C;
+inline constexpr std::uint32_t kGeometryRowTo = 0x39;
+inline constexpr std::uint32_t kGeometryRowFrom = 0x3D;
+// Not modelled (logged with the shape): a random offset of the centre and an
+// extra rotation in degrees (i32 each, 0 when none).
+inline constexpr std::uint32_t kGeometryRowRandomOffset = 0x6B;
+inline constexpr std::uint32_t kGeometryRowRotation = 0xF4;
+// What OnStartAction keeps (grid, i32 x, y): the origin (the location when
+// kActionFlagOrigin, else the performer's cell) and the target cell.
+inline constexpr std::uint32_t kGeometryStartOrigin = 0x54C;
+inline constexpr std::uint32_t kGeometryStartTarget = 0x554;
+inline constexpr std::uint32_t kGeometryCloneDelayed = 0x548;  // u8, 1
+// A delayed clone's countdowns (Actions::GeometryAttackBase::channel_frame_move):
+// the wait before its first hit (re/types.h `duration`), then the period it
+// hits through (`delay`), f32 seconds each.
+inline constexpr std::uint32_t kGeometryCloneWait = 0x574;
+inline constexpr std::uint32_t kGeometryCloneHitting = 0x564;
+// Where it hits: GeometryTargetData, origin i32 x, y (grid) at +0, the unit
+// direction f32 x, y at +0x18.
+inline constexpr std::uint32_t kGeometryCloneTarget = 0x57C;
+inline constexpr std::uint32_t kTargetDataDirection = 0x18;
+// Its sizes, as its hit takes them (Actions::GeometryAttackBase::GenerateCallback),
+// each float (Action*): get_radius (grid; a second argument unused),
+// get_length (grid; 0: the radius), get_width (grid), get_cone_angle (the
+// whole cone, radians; a full turn when the stats say <= 0). Function entries.
+inline constexpr std::string_view kGeometryGetRadiusAob =
+    "48 83 EC 48 48 8B 81 B8 05 00 00 4C 8B C1 80 78 45 00 0F 85 ?? ?? ?? ??";
+inline constexpr std::string_view kGeometryGetLengthAob =
+    "40 53 48 83 EC 40 48 8B D9 48 8B 89 10 05 00 00 48 8B 83 B8 05 00 00 80";
+inline constexpr std::string_view kGeometryGetWidthAob =
+    "48 83 EC 48 48 8B 81 B8 05 00 00 4C 8B C1 80 B8 A3 00 00 00 00 0F 85 ??";
+inline constexpr std::string_view kGeometryGetConeAngleAob =
+    "40 53 48 83 EC 20 48 8B D9 48 8B 89 10 05 00 00 0F B6 91 CC 01 00 00 E8 ?? ?? ?? ?? 48 8B "
+    "C8 48 8B 10 4C 8B 02 BA 14";
 
 // Animation (monsters.md "Timing"): the Animated component's object holds
 // the AnimationController; its main track is a CurrentAnimation.
@@ -271,6 +327,8 @@ inline constexpr std::uint32_t kAnimationControllerSpeed = 0x178;  // f32, globa
 // (maybe_Actions::GeometryAttackBase::get_animation_speed).
 inline constexpr std::uint32_t kAnimationControllerGlobalAsOne = 0x1D4;
 inline constexpr std::uint32_t kAnimationControllerTrack = 0x180;  // CurrentAnimation
+inline constexpr std::uint32_t kAnimationControllerDescriptor = 0x160;
+inline constexpr std::uint32_t kAnimationDescriptorScale = 0x218;  // f32
 inline constexpr std::uint32_t kTrackMeta = 0x00;      // AnimationMetadata*
 inline constexpr std::uint32_t kTrackIndex = 0x10;     // i32, -1 none
 inline constexpr std::uint32_t kTrackPosition = 0x24;  // f32 s
@@ -298,6 +356,12 @@ inline constexpr std::uint32_t kEventName = 0x18;   // std::string
 inline constexpr std::uint32_t kEventHash = 0x38;   // u16: name hash | 0x8000
 inline constexpr std::uint16_t kEventContact = 0x9B8D;     // "contact"
 inline constexpr std::uint16_t kEventContactAlt = 0xFBBD;  // preferred when present
+inline constexpr std::uint32_t kEventType = 0x08;  // i32
+// "contact" events: offsets from the owner (f32 x, y, z), a geometry row's
+// points of kind 3 and 10 (maybe_Actions::place_event_offset,
+// maybe_Actions::event_second_offset); the second unset when all zero.
+inline constexpr std::uint32_t kEventOffset = 0x48;
+inline constexpr std::uint32_t kEventSecondOffset = 0x54;
 
 // Stats (data.md)
 inline constexpr std::uint32_t kStatsContainer = 0x160;
@@ -305,6 +369,35 @@ inline constexpr std::uint32_t kStatEntries = 0x1F0;  // begin, end at +0x1F8
 inline constexpr std::uint32_t kStatEntrySize = 40;   // i32 id +0, i32 value +8
 inline constexpr std::uint32_t kStatEntryValue = 0x08;
 inline constexpr std::uint32_t kStatParent = 0xF8;  // shared_ptr<StatContainer>
+// A StatContainer's Stats.dat resource (Resource.data a DatTable): a stat's
+// name is the Id (+0) of row id - 1 (data.md "Stat ids").
+inline constexpr std::uint32_t kStatStatsDat = 0xF0;
+inline constexpr std::uint32_t kStatsRowSize = 106;  // Loaders::Stats::Stats
+// An ActiveSkillInstance's stats: set 0, and the additional sets 1.. (a
+// vector of 16-byte shared_ptr<StatContainer>; Skills::ActiveSkillInstance::get_stat_container).
+inline constexpr std::uint32_t kAsiStats = 0x170;
+inline constexpr std::uint32_t kAsiStatSets = 0x128;
+// Its data rows, as the server named them when it created the skill
+// (Skills::ActiveSkillInstance::ActiveSkillInstance copies them; monsters.md
+// "Damage"): set 0's GrantedEffectStatSetsPerLevel row (a handle, row first),
+// and the additional sets' (a vector of 40-byte entries, the row first).
+inline constexpr std::uint32_t kAsiStatSetLevel = 0x70;
+inline constexpr std::uint32_t kAsiAdditionalStatSetLevels = 0x98;  // begin, end at +0xA0
+inline constexpr std::uint32_t kAsiStatSetLevelEntrySize = 40;
+// GrantedEffectStatSetsPerLevel rows (Loaders::GrantedEffectStatSetsPerLevel):
+// lists are {u64 count, T* items}; a Stats list's items are 16-byte handles,
+// the Stats row first.
+inline constexpr std::uint32_t kStatSetLevelRowSize = 180;
+inline constexpr std::uint32_t kStatSetLevelLevel = 0x10;           // i32
+inline constexpr std::uint32_t kStatSetLevelSpellCrit = 0x14;       // i32, 1/100 %
+inline constexpr std::uint32_t kStatSetLevelResolved = 0x1C;        // i32 list, per float stat
+inline constexpr std::uint32_t kStatSetLevelAdditionalValues = 0x2C;  // i32 list
+inline constexpr std::uint32_t kStatSetLevelFloatStats = 0x5C;      // Stats list
+inline constexpr std::uint32_t kStatSetLevelAdditionalStats = 0x7C;  // Stats list
+inline constexpr std::uint32_t kStatSetLevelInterpolations = 0x8C;  // i32 list
+inline constexpr std::uint32_t kStatSetLevelFloatValues = 0x9C;     // f32 list
+inline constexpr std::uint32_t kStatSetLevelActorLevel = 0xAC;      // f32
+inline constexpr std::uint32_t kStatSetLevelBaseMultiplier = 0xB0;  // i32
 // The player's container (confirmed live): its own sorted {i32 id, i32 value}
 // pairs, else its parent's (maybe_stats_overlay_get).
 inline constexpr std::uint32_t kStatOverlayPairs = 0xF8;  // begin, end at +0x100

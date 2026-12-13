@@ -1,7 +1,7 @@
 #include "ui/panel.hpp"
 
 #include "build_id.hpp"
-#include "game/game_map.hpp"
+#include "game/danger.hpp"
 #include "game/image.hpp"
 #include "host/overlay.hpp"
 #include "host/parts.hpp"
@@ -11,6 +11,8 @@
 
 #include <shlobj.h>
 
+#include <array>
+#include <atomic>
 #include <ctime>
 #include <filesystem>
 #include <string>
@@ -85,9 +87,9 @@ void status_tab(const game::Scene& scene) {
     ImGui::TextWrapped("%s", poe2::overlay::g_events.path().c_str());
 }
 
-// What the game's large map shows of the danger (game/game_map.hpp).
-void map_tab() {
-    auto& options = game::map_options();
+// What is dangerous, and where it shows (game/danger.hpp).
+void danger_tab() {
+    auto& options = game::danger_options();
     const auto toggle = [](const char* label, std::atomic<bool>& option, const char* tip) {
         bool on = option.load();
         if (ImGui::Checkbox(label, &on)) {
@@ -96,40 +98,55 @@ void map_tab() {
         }
         ImGui::SetItemTooltip("%s", tip);
     };
-    ImGui::SeparatorText("danger on the large map");
+    ImGui::SeparatorText("what");
     toggle("attacks under way", options.attacks,
            "a melee swing's reach towards its aim, or a line to where an attack aims,\n"
            "filling up until it hits");
     toggle("ground effects", options.grounds,
            "hostile burning, chilled, caustic, ... ground, fading out as it ends");
     toggle("monsters' reach", options.reach, "a faint ring: how far each monster attacks from");
+    toggle("projectiles", options.projectiles,
+           "hostile projectiles in flight: where each will be over the next second");
+    ImGui::SeparatorText("where");
+    toggle("on the large map", options.on_map, "on the game's large map, with its marks");
+    toggle("in the world", options.in_world, "on the ground where it is, under the game's UI");
 }
 
-// The map's options in the ini, as [poe2-re][map] with key=0/1 lines.
-void install_map_settings() {
+// The danger's options in the ini, as [poe2-re][danger] with key=0/1 lines.
+using Option = std::pair<std::string_view, std::atomic<bool> game::DangerOptions::*>;
+constexpr std::array<Option, 6> kOptions = {{
+    {"attacks", &game::DangerOptions::attacks},
+    {"grounds", &game::DangerOptions::grounds},
+    {"reach", &game::DangerOptions::reach},
+    {"projectiles", &game::DangerOptions::projectiles},
+    {"on_map", &game::DangerOptions::on_map},
+    {"in_world", &game::DangerOptions::in_world},
+}};
+
+void install_danger_settings() {
     ImGuiSettingsHandler h;
     h.TypeName = "poe2-re";
     h.TypeHash = ImHashStr("poe2-re");
     h.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char* name) -> void* {
-        return std::string_view(name) == "map" ? &game::map_options() : nullptr;
+        return std::string_view(name) == "danger" ? &game::danger_options() : nullptr;
     };
     h.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
-        auto* options = static_cast<game::MapOptions*>(entry);
+        auto* options = static_cast<game::DangerOptions*>(entry);
         const std::string_view l(line);
-        for (auto [key, option] : {std::pair{std::string_view("attacks="), &options->attacks},
-                                   std::pair{std::string_view("grounds="), &options->grounds},
-                                   std::pair{std::string_view("reach="), &options->reach}}) {
-            if (l.starts_with(key)) {
-                option->store(l.substr(key.size()) != "0");
+        for (const auto& [key, option] : kOptions) {
+            if (l.size() > key.size() && l.starts_with(key) && l[key.size()] == '=') {
+                (options->*option).store(l.substr(key.size() + 1) != "0");
             }
         }
     };
     h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-        const auto& options = game::map_options();
-        out->appendf("[%s][map]\n", handler->TypeName);
-        out->appendf("attacks=%d\n", options.attacks.load() ? 1 : 0);
-        out->appendf("grounds=%d\n", options.grounds.load() ? 1 : 0);
-        out->appendf("reach=%d\n\n", options.reach.load() ? 1 : 0);
+        const auto& options = game::danger_options();
+        out->appendf("[%s][danger]\n", handler->TypeName);
+        for (const auto& [key, option] : kOptions) {
+            out->appendf("%.*s=%d\n", static_cast<int>(key.size()), key.data(),
+                         (options.*option).load() ? 1 : 0);
+        }
+        out->append("\n");
     };
     ImGui::AddSettingsHandler(&h);
 }
@@ -146,8 +163,8 @@ void draw_panel(const game::Scene& scene) {
             status_tab(scene);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("map")) {
-            map_tab();
+        if (ImGui::BeginTabItem("danger")) {
+            danger_tab();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -163,7 +180,7 @@ void draw_panel(const game::Scene& scene) {
 
 void install_settings() {
     static const std::string path = ini_path();
-    install_map_settings();
+    install_danger_settings();
     ImGui::GetIO().IniFilename = path.empty() ? nullptr : path.c_str();
     auto e = poe2::overlay::host_event("settings", !path.empty());
     e.add("path", path);

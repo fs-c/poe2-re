@@ -4,8 +4,10 @@
 #include "game/image.hpp"
 #include "game/memory.hpp"
 #include "game/offsets.hpp"
+#include "game/pattern.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -34,6 +36,50 @@ double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
 }
+
+// The game's getters of a delayed geometry hit's sizes (offsets.hpp), found
+// once; null with `why` when one is not.
+struct GeometrySites {
+    std::uintptr_t radius = 0;
+    std::uintptr_t length = 0;
+    std::uintptr_t width = 0;
+    std::uintptr_t cone_angle = 0;
+};
+const GeometrySites* geometry_sites(std::string* why) {
+    static std::optional<GeometrySites> found;
+    static std::string failed;
+    if (found) {
+        return &*found;
+    }
+    if (!failed.empty()) {
+        *why = failed;
+        return nullptr;
+    }
+    GeometrySites g;
+    bool ok = true;
+    for (const auto& [aob, at, name] :
+         {std::tuple{o::kGeometryGetRadiusAob, &g.radius, "get_radius"},
+          std::tuple{o::kGeometryGetLengthAob, &g.length, "get_length"},
+          std::tuple{o::kGeometryGetWidthAob, &g.width, "get_width"},
+          std::tuple{o::kGeometryGetConeAngleAob, &g.cone_angle, "get_cone_angle"}}) {
+        std::string w;
+        const auto hit = find_unique(aob, &w);
+        if (!hit) {
+            failed += std::string("GeometryAttackBase::") + name + ": " + w + "; ";
+            ok = false;
+        } else {
+            *at = *hit;
+        }
+    }
+    if (!ok) {
+        *why = failed;
+        return nullptr;
+    }
+    found = g;
+    return &*found;
+}
+using GeometryRadiusFn = float (*)(uintptr_t action, uintptr_t unused);
+using GeometrySizeFn = float (*)(uintptr_t action);
 
 // At most this many animation events or melee entries are looked through.
 constexpr std::uint64_t kMaxEvents = 256;
@@ -141,6 +187,13 @@ const Scene& Reader::read_scene() {
         index_.clear();
         logged_no_rarity_ = false;
         logged_grounds_.clear();
+        logged_skips_.clear();
+        geometry_.clear();
+        held_.clear();
+        flights_.clear();
+        landing_.clear();
+        last_pool_ = -1;
+        s.projectiles.clear();
         s.marks.clear();
         s.grounds.clear();
         s.attacks.clear();
@@ -169,6 +222,8 @@ const Scene& Reader::read_scene() {
         read_marks(r.world, r.player);
     }
     read_attacks();
+    read_damage(r.player, now_s());
+    read_projectiles(r.world, team_of(r.player), now_s());
     s.ok = true;
     s.why.clear();
     return s;
@@ -361,21 +416,413 @@ void Reader::read_ground(uintptr_t entity, uintptr_t ground, int player_team, do
     scene_.grounds.push_back(g);
 }
 
+namespace {
+
+std::string skill_of(uintptr_t action) {
+    const uintptr_t granted =
+        read_ptr(read_ptr(read_ptr(action + o::kActionSkill) + o::kAsiGrantedEffectPerLevel));
+    return action != 0 ? read_wcstr(read_ptr(granted), 128).value_or("?") : "-";
+}
+
+}  // namespace
+
 // The attacks of the hostile monsters held near the player, as they are
 // this frame.
+// Those not shown are logged (log_skipped): the monsters asleep (in the
+// inactive entity map) are read only for that.
 void Reader::read_attacks() {
     scene_.attacks.clear();
+    const double now = now_s();
     for (const auto& [id, k] : known_) {
-        if (!k.held || k.entity == 0 || k.mark.kind != MarkKind::Monster || !k.mark.active ||
-            std::hypot(k.mark.x - scene_.player_x, k.mark.y - scene_.player_y) > kAttacksWithin ||
+        const float d = std::hypot(k.mark.x - scene_.player_x, k.mark.y - scene_.player_y);
+        if (!k.held || k.entity == 0 || k.mark.kind != MarkKind::Monster || d > kAttacksWithin ||
             read<std::uint32_t>(k.entity + o::kObjectId).value_or(0) != id) {
             continue;
         }
         Attack a;
-        if (read_attack(k.entity, &a)) {
+        const AttackRead r = read_attack(k.entity, d, &a);
+        const uintptr_t action =
+            read_ptr(index_.find(k.entity, "Actor") + o::kActorCurrentAction);
+        const bool drawn = r == AttackRead::Drawn && k.mark.active;
+        if (drawn) {
+            a.hits_until = a.hit_at;
             a.id = id;
+            a.source = action;
+            a.skill = skill_of(action);
+            if (damage_.loaded()) {
+                a.damage = damage_.hit(action);
+            }
             scene_.attacks.push_back(a);
+        } else if (r == AttackRead::Drawn || r == AttackRead::Past) {
+            if (!k.mark.active) {
+                log_skipped(k.entity, action, "asleep (inactive entity map)", d);
+            }
+        } else if (r == AttackRead::NoAnimation) {
+            log_skipped(k.entity, action, "no animation", d);
+        } else if (r == AttackRead::NoContact) {
+            log_skipped(k.entity, action, "no contact event, no melee pattern", d);
         }
+        read_detached(k.entity, id, d, now);
+    }
+    for (auto it = geometry_.begin(); it != geometry_.end();) {
+        it = it->second.seen ? std::next(it) : geometry_.erase(it);
+    }
+    for (auto& [_, g] : geometry_) {
+        g.seen = false;
+    }
+    hold_attacks(now);
+}
+
+void Reader::hold_attacks(double now) {
+    for (Attack& a : scene_.attacks) {
+        a.shown_until = a.hits_until + kAttackFade;
+        auto [it, fresh] = held_.try_emplace(a.source);
+        if (fresh) {
+            it->second.first_seen = now;
+        }
+        it->second.attack = a;
+        it->second.last_seen = now;
+    }
+    const std::size_t live = scene_.attacks.size();
+    for (auto it = held_.begin(); it != held_.end();) {
+        const Held& h = it->second;
+        if (h.last_seen == now) {
+            ++it;
+            continue;
+        }
+        const double until = std::min(h.attack.hits_until, h.last_seen) + kAttackFade;
+        const bool taken_over =
+            std::any_of(scene_.attacks.begin(), scene_.attacks.begin() + static_cast<std::ptrdiff_t>(live),
+                        [&](const Attack& b) {
+                            return b.id == h.attack.id && b.skill == h.attack.skill &&
+                                   held_.at(b.source).first_seen > h.last_seen;
+                        });
+        if (now >= until || taken_over) {
+            it = held_.erase(it);
+            continue;
+        }
+        Attack copy = h.attack;
+        copy.shown_until = until;
+        scene_.attacks.push_back(std::move(copy));
+        ++it;
+    }
+}
+
+
+void Reader::log_skipped(uintptr_t entity, uintptr_t action, const char* why, float distance) {
+    std::string path = object_path(entity);
+    if (const auto at = path.rfind('@'); at != std::string::npos) {
+        path.resize(at);
+    }
+    const auto type = read<std::uint16_t>(action + o::kActionTypeKey).value_or(0);
+    const std::string key = std::format("{}|{:04x}|{}", path, type, why);
+    if (!logged_skips_.insert(key).second) {
+        return;
+    }
+    // Its skill: GrantedEffects and ActiveSkills Ids (docs/game/monsters.md
+    // "The skill behind an action").
+    const uintptr_t granted =
+        read_ptr(read_ptr(read_ptr(action + o::kActionSkill) + o::kAsiGrantedEffectPerLevel));
+    const uintptr_t active = read_ptr(granted + o::kGrantedEffectActiveSkill);
+    const uintptr_t ac = read_ptr(index_.find(entity, "Actor") + o::kActorAnimationController);
+    const uintptr_t track = ac + o::kAnimationControllerTrack;
+    auto e = events().event("attack_skipped");
+    e.add("why", why).add("path", path).add("distance", distance);
+    e.hex("type", type).hex("vt", vt_rva(action));
+    e.add("granted_effect", read_wcstr(read_ptr(granted), 128).value_or("?"));
+    e.add("active_skill", read_wcstr(read_ptr(active), 128).value_or("?"));
+    e.add("animation_controller", ac != 0);
+    if (ac != 0) {
+        e.add("anim_index", read<std::int32_t>(track + o::kTrackIndex).value_or(-1));
+        e.add("anim_meta", read_ptr(track + o::kTrackMeta) != 0);
+        e.add("anim_pos", read<float>(track + o::kTrackPosition).value_or(-1.0f));
+        e.add("anim_len", read<float>(track + o::kTrackEnd).value_or(-1.0f) -
+                              read<float>(track + o::kTrackStart).value_or(0.0f));
+    }
+    events().write(std::move(e));
+}
+
+namespace {
+
+// An entity's cell (Positioned's grid), as the geometry code reads it.
+std::optional<std::pair<float, float>> cell_of(uintptr_t entity) {
+    const uintptr_t pos = read_ptr(entity + o::kObjectPositioned);
+    const auto x = read<std::int32_t>(pos + o::kPositionedGrid);
+    const auto y = read<std::int32_t>(pos + o::kPositionedGrid + 4);
+    if (entity == 0 || !x || !y) {
+        return std::nullopt;
+    }
+    return std::pair{static_cast<float>(*x), static_cast<float>(*y)};
+}
+
+std::optional<std::pair<float, float>> cell_at(uintptr_t at) {
+    const auto x = read<std::int32_t>(at);
+    const auto y = read<std::int32_t>(at + 4);
+    if (!x || !y) {
+        return std::nullopt;
+    }
+    return std::pair{static_cast<float>(*x), static_cast<float>(*y)};
+}
+
+// Where an offset from an actor stands, as the game places it
+// (maybe_Positioned::place_offset): mirrored when it is flipped, scaled by
+// its animation's scale when the event's type is 0
+// (maybe_Positioned::place_event_offset), scaled and turned as its
+// Positioned is, from its cell's centre; the cell it falls in.
+std::optional<std::pair<float, float>> offset_cell(uintptr_t actor, uintptr_t event,
+                                                   std::uint32_t at) {
+    const uintptr_t pos = read_ptr(read_ptr(actor + o::kComponentOwner) + o::kObjectPositioned);
+    const auto cell = cell_at(pos + o::kPositionedGrid);
+    auto ox = read<float>(event + at);
+    const auto oy = read<float>(event + at + 4);
+    const auto type = read<std::int32_t>(event + o::kEventType);
+    const auto flags = read<std::uint32_t>(pos + o::kPositionedFlags);
+    const auto angle = read<float>(pos + o::kPositionedOrientation);
+    const auto sx = read<float>(pos + o::kPositionedScale);
+    const auto sy = read<float>(pos + o::kPositionedScale + 4);
+    const auto sz = read<float>(pos + o::kPositionedScale + 8);
+    const auto base = read<float>(read_ptr(pos + o::kPositionedType) + o::kPositionedTypeScale);
+    if (actor == 0 || event == 0 || !cell || !ox || !oy || !type || !flags || !angle || !sx ||
+        !sy || !sz || !base) {
+        return std::nullopt;
+    }
+    float x = (*flags & o::kPositionedFlipped) != 0 ? -*ox : *ox;
+    float y = *oy;
+    if (*type == 0) {
+        const uintptr_t descriptor =
+            read_ptr(read_ptr(actor + o::kActorAnimationController) +
+                     o::kAnimationControllerDescriptor);
+        const float k =
+            descriptor != 0 ? read<float>(descriptor + o::kAnimationDescriptorScale).value_or(1.0f)
+                            : 1.0f;
+        x *= k;
+        y *= k;
+    }
+    x *= *sx;
+    y *= *sy;
+    const float k = *base * *sz;
+    const float c = std::cos(*angle) * k;
+    const float n = std::sin(*angle) * k;
+    const float wx = (cell->first + 0.5f) * o::kWorldPerGrid + c * x - n * y;
+    const float wy = (cell->second + 0.5f) * o::kWorldPerGrid + n * x + c * y;
+    return std::pair{std::floor(wx / o::kWorldPerGrid), std::floor(wy / o::kWorldPerGrid)};
+}
+
+// A kind of point of a geometry row (Actions::GeometryAttackBase::CalculateCentrePosition,
+// CalculateFromDirection, CalculateToDirection): 2 the owner (the centre) or
+// the location / the performer (from, to), 3 and 10 the contact event's
+// offset and second offset from the owner (moved as the location / the
+// performer is from the owner), 4 the target cell at the start, 5 the target
+// entity, 11 the owner's current action's target cell, 12 the location / the
+// performer. None for another kind, or 3 and 10 without the contact event.
+std::optional<std::pair<float, float>> geometry_point(uintptr_t action, uintptr_t contact,
+                                                      std::int32_t kind, bool centre) {
+    const auto actor_cell = [](uintptr_t actor) {
+        return actor != 0 ? cell_of(read_ptr(actor + o::kComponentOwner)) : std::nullopt;
+    };
+    const auto location_or_performer = [&] {
+        return (read<std::uint16_t>(action + o::kActionFlags).value_or(0) &
+                o::kActionFlagOrigin) != 0
+                   ? cell_at(action + o::kActionOrigin)
+                   : actor_cell(read_ptr(action + o::kActionPerformer));
+    };
+    const auto from_event = [&](std::uint32_t at) -> std::optional<std::pair<float, float>> {
+        const uintptr_t owner = read_ptr(action + o::kActionOwner);
+        const auto point = offset_cell(owner, contact, at);
+        const auto there = location_or_performer();
+        const auto here = actor_cell(owner);
+        if (!point || !there || !here) {
+            return std::nullopt;
+        }
+        return std::pair{point->first + there->first - here->first,
+                         point->second + there->second - here->second};
+    };
+    switch (kind) {
+        case 2:
+            return centre ? actor_cell(read_ptr(action + o::kActionOwner))
+                          : location_or_performer();
+        case 3:
+            return from_event(o::kEventOffset);
+        case 4:
+            return cell_at(action + o::kGeometryStartTarget);
+        case 5:
+            return cell_of(read_ptr(action + o::kActionTargetEntity));
+        case 10: {
+            const float x = read<float>(contact + o::kEventSecondOffset).value_or(0.0f);
+            const float y = read<float>(contact + o::kEventSecondOffset + 4).value_or(0.0f);
+            const float z = read<float>(contact + o::kEventSecondOffset + 8).value_or(0.0f);
+            if (x == 0.0f && y == 0.0f && z == 0.0f) {
+                return std::nullopt;  // the game leaves the point as it was
+            }
+            return from_event(o::kEventSecondOffset);
+        }
+        case 11: {
+            const uintptr_t current =
+                read_ptr(read_ptr(action + o::kActionOwner) + o::kActorCurrentAction);
+            return current != 0 ? cell_at(current + o::kActionTargetGrid) : std::nullopt;
+        }
+        case 12:
+            return location_or_performer();
+        default:
+            return std::nullopt;
+    }
+}
+
+}  // namespace
+
+Reader::Geometry& Reader::geometry(uintptr_t entity, uintptr_t action, float distance) {
+    const auto type = read<std::uint16_t>(action + o::kActionTypeKey).value_or(0);
+    const auto action_id = read<std::uint16_t>(action + o::kActionId).value_or(0);
+    auto [it, first] = geometry_.try_emplace(action);
+    Geometry& g = it->second;
+    g.seen = true;
+    if (!first && g.type == type && g.action_id == action_id) {
+        return g;
+    }
+    g = Geometry{};
+    g.seen = true;
+    g.type = type;
+    g.action_id = action_id;
+    std::string why;
+    const GeometrySites* sites = geometry_sites(&why);
+    const uintptr_t row = read_ptr(action + o::kGeometryAttackRow);
+    const auto shape = read<std::int32_t>(row + o::kGeometryRowShape);
+    if (sites == nullptr) {
+        log_skipped(entity, action, "the geometry getters are not found", distance);
+        return g;
+    }
+    if (!shape || (*shape != 1 && *shape != 2 && *shape != 3)) {
+        log_skipped(entity, action,
+                    std::format("geometry shape {} not drawn", shape.value_or(-1)).c_str(),
+                    distance);
+        return g;
+    }
+    const float radius = reinterpret_cast<GeometryRadiusFn>(sites->radius)(action, 0);
+    Pattern& p = g.pattern;
+    p.length = radius * o::kWorldPerGrid;
+    if (*shape == 1) {
+        p.shape = PatternShape::Circle;
+    } else if (*shape == 2) {
+        p.shape = PatternShape::Cone;
+        p.angle = reinterpret_cast<GeometrySizeFn>(sites->cone_angle)(action);
+    } else {
+        p.shape = PatternShape::Rectangle;
+        const float length = reinterpret_cast<GeometrySizeFn>(sites->length)(action);
+        p.length = (length != 0.0f ? length : radius) * o::kWorldPerGrid;
+        p.width = reinterpret_cast<GeometrySizeFn>(sites->width)(action) * o::kWorldPerGrid;
+    }
+    g.shaped = p.length > 0.0f;
+    // Once an area per skill: what was read (to check on screen).
+    g.skill = skill_of(action);
+    const std::string& skill = g.skill;
+    const bool clone = read<std::uint8_t>(action + o::kGeometryCloneDelayed).value_or(0) == 1;
+    if (logged_skips_.insert(std::format("geometry|{}|{}", skill, clone)).second) {
+        auto e = events().event("geometry");
+        e.add("granted_effect", skill).add("path", object_path(entity)).add("clone", clone);
+        e.add("shape", *shape).add("radius", radius);
+        e.add("length", p.length / o::kWorldPerGrid);
+        e.add("width", p.width / o::kWorldPerGrid).add("angle", p.angle);
+        e.add("centre", read<std::int32_t>(row + o::kGeometryRowCentre).value_or(-1));
+        e.add("from", read<std::int32_t>(row + o::kGeometryRowFrom).value_or(-1));
+        e.add("to", read<std::int32_t>(row + o::kGeometryRowTo).value_or(-1));
+        e.add("random_offset", read<std::int32_t>(row + o::kGeometryRowRandomOffset).value_or(-1));
+        e.add("rotation", read<std::int32_t>(row + o::kGeometryRowRotation).value_or(-1));
+        e.add("distance", distance);
+        events().write(std::move(e));
+    }
+    return g;
+}
+
+bool Reader::place_geometry(uintptr_t entity, uintptr_t action, uintptr_t contact, float distance,
+                            Attack* a) {
+    const uintptr_t row = read_ptr(action + o::kGeometryAttackRow);
+    const auto kind = [&](std::uint32_t at) { return read<std::int32_t>(row + at).value_or(-1); };
+    const std::int32_t centre_kind = kind(o::kGeometryRowCentre);
+    const auto centre = geometry_point(action, contact, centre_kind, true);
+    if (!centre) {
+        log_skipped(entity, action,
+                    std::format("geometry centre kind {} not read", centre_kind).c_str(), distance);
+        return false;
+    }
+    float dx = 1.0f, dy = 0.0f;
+    if (a->pattern.shape != PatternShape::Circle) {
+        const std::int32_t from_kind = kind(o::kGeometryRowFrom);
+        const std::int32_t to_kind = kind(o::kGeometryRowTo);
+        const auto from = geometry_point(action, contact, from_kind, false);
+        const auto to = geometry_point(action, contact, to_kind, false);
+        const float len =
+            from && to ? std::hypot(to->first - from->first, to->second - from->second) : 0.0f;
+        if (len <= 0.0f) {
+            // Zero: the game points it the performer's way (not read).
+            log_skipped(entity, action,
+                        std::format("geometry direction kinds {} -> {} not read", from_kind,
+                                    to_kind)
+                            .c_str(),
+                        distance);
+            return false;
+        }
+        dx = (to->first - from->first) / len;
+        dy = (to->second - from->second) / len;
+    }
+    a->x = centre->first;
+    a->y = centre->second;
+    a->aim_x = a->x + dx;
+    a->aim_y = a->y + dy;
+    return true;
+}
+
+// A delayed geometry hit (docs/game/monsters.md "Geometry attacks"): the
+// clone waits, then hits through its hit period; where, as its target data
+// says: a circle about its origin, a cone or a rectangle from it along its
+// direction.
+void Reader::read_detached(uintptr_t entity, std::uint32_t id, float distance, double now) {
+    const uintptr_t actor = index_.find(entity, "Actor");
+    if (actor == 0) {
+        return;
+    }
+    for (const uintptr_t action : ptr_vector(actor + o::kActorDetachedActions, 64)) {
+        const auto type = read<std::uint16_t>(action + o::kActionTypeKey).value_or(0);
+        if (action == 0 || (type != o::kActionTypeGeometryAttack &&
+                            type != o::kActionTypeGeometrySpell) ||
+            read<std::uint8_t>(action + o::kGeometryCloneDelayed).value_or(0) != 1) {
+            if (action != 0) {
+                log_skipped(entity, action, "detached, not a delayed geometry hit", distance);
+            }
+            continue;
+        }
+        const auto wait = read<float>(action + o::kGeometryCloneWait);
+        const auto hitting = read<float>(action + o::kGeometryCloneHitting);
+        const uintptr_t target = action + o::kGeometryCloneTarget;
+        const auto origin = cell_at(target);
+        const auto dx = read<float>(target + o::kTargetDataDirection);
+        const auto dy = read<float>(target + o::kTargetDataDirection + 4);
+        if (!wait || !hitting || !origin || !dx || !dy || (*wait <= 0.0f && *hitting <= 0.0f)) {
+            continue;
+        }
+        Geometry& g = geometry(entity, action, distance);
+        if (g.wait < 0.0f) {
+            g.wait = *wait;
+        }
+        if (!g.shaped) {
+            continue;
+        }
+        Attack a;
+        a.id = id;
+        a.source = action;
+        a.x = origin->first;
+        a.y = origin->second;
+        a.aim_x = a.x + *dx;
+        a.aim_y = a.y + *dy;
+        a.hit_at = now + std::max(*wait, 0.0f);
+        a.hits_until = a.hit_at + std::max(*hitting, 0.0f);
+        a.wind_up = g.wait;
+        a.shaped = true;
+        a.pattern = g.pattern;
+        a.skill = g.skill;
+        if (damage_.loaded()) {
+            a.damage = damage_.hit(action);
+        }
+        scene_.attacks.push_back(a);
     }
 }
 
@@ -384,13 +831,13 @@ void Reader::read_attacks() {
 // animation's contact event (0xFBBD before "contact", as the game's
 // Action::get_time_until_contact), else to its first melee damage pattern's
 // window (a fraction of the animation; "Melee").
-bool Reader::read_attack(uintptr_t entity, Attack* out) {
+Reader::AttackRead Reader::read_attack(uintptr_t entity, float distance, Attack* out) {
     const uintptr_t actor = index_.find(entity, "Actor");
     const uintptr_t action = read_ptr(actor + o::kActorCurrentAction);
     if (action == 0 ||
         read<std::uint16_t>(action + o::kActionTypeKey).value_or(0) == o::kActionTypeMove ||
         (read<std::uint16_t>(action + o::kActionFlags).value_or(0) & o::kActionFlagEnded) != 0) {
-        return false;
+        return AttackRead::Idle;
     }
     const uintptr_t ac = read_ptr(actor + o::kActorAnimationController);
     const uintptr_t track = ac + o::kAnimationControllerTrack;
@@ -404,16 +851,17 @@ bool Reader::read_attack(uintptr_t entity, Attack* out) {
     const auto as_one = read<std::uint8_t>(ac + o::kAnimationControllerGlobalAsOne);
     if (ac == 0 || meta == 0 || !index || *index < 0 || !pos || !speed || !start || !end ||
         !global || !as_one) {
-        return false;
+        return AttackRead::NoAnimation;
     }
     const float rate = *speed * (*as_one != 0 && *global != 0.0f ? 1.0f : *global);
     if (!(rate > 0.0f)) {
-        return false;
+        return AttackRead::Idle;  // paused
     }
 
     // The contact event of this animation.
     float contact = -1.0f;
     float contact_alt = -1.0f;
+    uintptr_t contact_event = 0;  // "contact": what OnContact receives
     const uintptr_t outer = read_ptr(meta + o::kMetaEvents);
     const uintptr_t outer_end = read_ptr(meta + o::kMetaEvents + 8);
     const auto idx = static_cast<uintptr_t>(*index);
@@ -428,6 +876,7 @@ bool Reader::read_attack(uintptr_t entity, Attack* out) {
                 contact_alt = time;
             } else if (hash == o::kEventContact && contact < 0.0f) {
                 contact = time;
+                contact_event = ev;
             }
         }
     }
@@ -461,18 +910,21 @@ bool Reader::read_attack(uintptr_t entity, Attack* out) {
             }
             if (first <= 1.0f) {
                 contact = first * (*end - *start);
-                out->melee = true;
+                out->shaped = true;
             }
             break;
         }
     }
-    if (contact < 0.0f || contact <= *pos) {
-        return false;
+    if (contact < 0.0f) {
+        return AttackRead::NoContact;
+    }
+    if (contact <= *pos) {
+        return AttackRead::Past;
     }
 
     const auto at = grid_of(entity);
     if (!at) {
-        return false;
+        return AttackRead::Idle;
     }
     out->x = at->first;
     out->y = at->second;
@@ -487,7 +939,176 @@ bool Reader::read_attack(uintptr_t entity, Attack* out) {
     }
     out->hit_at = now_s() + (contact - *pos) / rate;
     out->wind_up = contact / rate;
-    return true;
+    // A geometry spell being cast: its shape where it will land, else the
+    // line to its aim.
+    const auto type = read<std::uint16_t>(action + o::kActionTypeKey).value_or(0);
+    if (!out->shaped &&
+        (type == o::kActionTypeGeometryAttack || type == o::kActionTypeGeometrySpell)) {
+        const Geometry& g = geometry(entity, action, distance);
+        if (g.shaped) {
+            Attack placed = *out;
+            placed.pattern = g.pattern;
+            if (place_geometry(entity, action, contact_event, distance, &placed)) {
+                placed.shaped = true;
+                *out = placed;
+            }
+        }
+    }
+    return AttackRead::Drawn;
+}
+
+// Its velocity is taken between the positions it moved to (the game moves it
+// on its own ticks: a frame where it did not move says nothing). The first
+// of each type an area is logged with its movement segment's speed, length
+// and time (maybe_movement_start_segment), to check against the measured
+// speed.
+void Reader::read_projectiles(uintptr_t world, int player_team, double now) {
+    scene_.projectiles.clear();
+    std::vector<std::pair<std::uint32_t, uintptr_t>> nodes;
+    if (!map_values(world + o::kWorldEntityManager + o::kEntityMapA, 100000, &nodes)) {
+        return;
+    }
+    for (const auto& [id, entity] : nodes) {
+        if (index_.find(entity, "Projectile") == 0 || team_of(entity) == player_team) {
+            continue;
+        }
+        const uintptr_t pos = read_ptr(entity + o::kObjectPositioned);
+        const auto wx = read<float>(pos + o::kPositionedWorld);
+        const auto wy = read<float>(pos + o::kPositionedWorld + 4);
+        const auto size = read<std::int8_t>(pos + o::kPositionedSize);
+        if (!wx || !wy || !size) {
+            continue;
+        }
+        const float x = *wx / o::kWorldPerGrid;
+        const float y = *wy / o::kWorldPerGrid;
+        auto [it, first] = flights_.try_emplace(id);
+        Flight& f = it->second;
+        f.seen = true;
+        if (first) {
+            f.x = x;
+            f.y = y;
+            f.at = now;
+            continue;
+        }
+        if (x != f.x || y != f.y) {
+            const auto dt = static_cast<float>(now - f.at);
+            if (dt > 0.0f) {
+                f.vx = (x - f.x) / dt;
+                f.vy = (y - f.y) / dt;
+                ++f.moves;
+            }
+            f.x = x;
+            f.y = y;
+            f.at = now;
+        }
+        if (f.moves < 2) {
+            continue;  // the first move's time is from when it was first seen
+        }
+        scene_.projectiles.push_back({id, x, y, f.vx, f.vy, static_cast<float>(*size)});
+        if (f.moves == 8) {
+            std::string path = object_path(entity);
+            if (logged_skips_.insert("projectile|" + path).second) {
+                const uintptr_t seg = pos + o::kPositionedMover;
+                auto e = events().event("projectile");
+                e.add("path", path).add("size", static_cast<std::int32_t>(*size));
+                e.add("speed_measured", std::hypot(f.vx, f.vy));
+                e.add("segment_speed", read<float>(seg + o::kMoverSpeed).value_or(-1.0f));
+                e.add("segment_length", read<float>(seg + o::kMoverLength).value_or(-1.0f));
+                e.add("segment_time", read<float>(seg + o::kMoverTime).value_or(-1.0f));
+                e.add("segment_elapsed", read<float>(seg + o::kMoverElapsed).value_or(-1.0f));
+                e.add("x", x).add("y", y).add("vx", f.vx).add("vy", f.vy);
+                e.add("destination_x",
+                      read<std::int32_t>(pos + o::kPositionedDestination).value_or(-1));
+                e.add("destination_y",
+                      read<std::int32_t>(pos + o::kPositionedDestination + 4).value_or(-1));
+                events().write(std::move(e));
+            }
+        }
+    }
+    for (auto it = flights_.begin(); it != flights_.end();) {
+        it = it->second.seen ? std::next(it) : flights_.erase(it);
+    }
+    for (auto& [_, f] : flights_) {
+        f.seen = false;
+    }
+}
+
+void Reader::read_damage(uintptr_t player, double now) {
+    const uintptr_t stats = read_ptr(index_.find(player, "Stats") + o::kStatsContainer);
+    if (!damage_tried_ && stats != 0) {
+        damage_tried_ = true;
+        std::string why;
+        if (!damage_.load(stats, &why)) {
+            auto e = events().event("damage");
+            e.add("ok", false).add("why", why);
+            events().write(std::move(e));
+        }
+    }
+    if (!damage_.loaded()) {
+        return;
+    }
+    damage_.read_player(stats);
+    // The attacks whose hit could reach the player: a shape about as far as
+    // its length, else a line aimed within a few cells.
+    for (const Attack& a : scene_.attacks) {
+        const float reach = a.shaped ? a.pattern.length / o::kWorldPerGrid + 4.0f : 4.0f;
+        const float fx = a.shaped ? a.x : a.aim_x;
+        const float fy = a.shaped ? a.y : a.aim_y;
+        if (std::hypot(fx - scene_.player_x, fy - scene_.player_y) > reach) {
+            continue;
+        }
+        Landing& l = landing_[std::format("{}|{}", a.id, a.skill)];
+        if (l.hits.empty() || a.hit_at < l.attack.hit_at) {
+            const double until = l.until;
+            l.attack = a;
+            l.until = until;
+        }
+        l.hits.insert(a.source);
+        l.until = std::max(l.until, a.hits_until + (a.damage.projectile ? 1.5 : 0.3));
+    }
+    const uintptr_t life = index_.find(player, "Life");
+    const auto hp = read<std::int32_t>(life + o::kLifeLife + o::kPoolCurrent);
+    const auto es = read<std::int32_t>(life + o::kLifeEs + o::kPoolCurrent);
+    if (!hp || !es) {
+        return;
+    }
+    const int pool = *hp + *es;
+    const int lost = last_pool_ >= 0 ? std::max(last_pool_ - pool, 0) : 0;
+    last_pool_ = pool;
+    int open = 0;
+    for (const auto& [_, l] : landing_) {
+        open += now >= l.attack.hit_at - 0.05 && now <= l.until ? 1 : 0;
+    }
+    for (auto it = landing_.begin(); it != landing_.end();) {
+        Landing& l = it->second;
+        if (now >= l.attack.hit_at - 0.05 && now <= l.until) {
+            l.lost += lost;
+            l.others = std::max(l.others, open - 1);
+        }
+        if (now <= l.until) {
+            ++it;
+            continue;
+        }
+        const Attack& a = l.attack;
+        auto e = events().event("hit_taken");
+        e.add("skill", a.skill).add("hits", static_cast<std::uint64_t>(l.hits.size()));
+        e.add("lost", l.lost).add("others", l.others);
+        e.add("known", a.damage.known);
+        if (!a.damage.known) {
+            e.add("why", a.damage.why);
+        }
+        if (a.damage.known || a.damage.most > 0.0f) {
+            e.add("least", a.damage.least).add("expected", a.damage.expected);
+            e.add("most", a.damage.most).add("hit_chance", a.damage.hit_chance);
+        }
+        if (!a.damage.basis.empty()) {
+            e.add("basis", a.damage.basis);
+        }
+        e.add("projectile", a.damage.projectile).add("shaped", a.shaped);
+        e.add("life", *hp).add("energy_shield", *es);
+        events().write(std::move(e));
+        it = landing_.erase(it);
+    }
 }
 
 // How far from the player the game stopped holding marks (alive) in the area

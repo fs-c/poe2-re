@@ -3,6 +3,7 @@
 #include "ui/panel.hpp"
 
 #include "base/event_log.hpp"
+#include "game/danger.hpp"
 #include "game/game_map.hpp"
 #include "host/overlay.hpp"
 
@@ -206,6 +207,7 @@ void draw_frame(IDXGISwapChain* swap) {
     static poe2::game::Reader reader;
     const poe2::game::Scene& scene = reader.update();
     poe2::game::publish_map_marks(scene);
+    poe2::game::publish_danger(scene);
     poe2::ui::draw(scene);
     ImGui::Render();
     // The overlay's frame ran on the game's swapchain (drawn, unless it

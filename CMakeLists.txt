@@ -70,14 +70,18 @@ add_library(poe2-inproc SHARED
     src/host/dx12.cpp
     src/host/input.cpp
     src/host/crash.cpp
-    src/host/game_map_hook.cpp
+    src/host/render_hooks.cpp
     src/game/access.cpp
     src/game/capture.cpp
     src/game/image.cpp
     src/game/memory.cpp
     src/game/pattern.cpp
     src/game/scene.cpp
+    src/game/stats.cpp
     src/game/game_map.cpp
+    src/game/damage.cpp
+    src/game/danger.cpp
+    src/game/world_view.cpp
     src/game/ui_pen.cpp
     src/ui/panel.cpp
     ${POE2_BUILD_ID}

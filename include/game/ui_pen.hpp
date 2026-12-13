@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace poe2::game {
 
@@ -44,6 +45,12 @@ struct Pt {
     float x = 0.0f;
     float y = 0.0f;
 };
+
+// A circle of radius r about (0, 0), in as many points as its size needs.
+[[nodiscard]] std::vector<Pt> circle_points(float r);
+
+// An ARGB colour with its alpha times k (0..1).
+[[nodiscard]] std::uint32_t with_opacity(std::uint32_t argb, float k);
 
 // Records into the current list, in a scope of its own (rendering.md "The
 // scope") at scale 1: positions are the target's pixels. Only on the

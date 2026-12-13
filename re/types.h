@@ -729,14 +729,20 @@ struct Positioned {             // Game::Components::Positioned; Positioned::Dum
     int8_t   movement_size;     // 0x1F9  (confirmed: Dump)
     int8_t   targetting_size;   // 0x1FA  (confirmed: Dump)
     char     _pad1fb[0x4D];
-    int32_t  destination[2];    // 0x248  grid, while moving (confirmed: Dump)
-    char     _pad250[0x44];
+    int32_t  destination[2];    // 0x248  grid, while moving (confirmed: Dump). Inside the movement segment that starts at +0x210 (maybe_movement_start_segment, from MoveTo), which keeps its endpoints per major axis (swapped when y is): whether this is always x, y is to confirm live
+    char     _pad250[0x28];
+    float    move_speed;        // 0x278  the segment's speed, MoveTo's (confirmed: code)
+    float    move_length;       // 0x27C  grid (confirmed: code)
+    float    move_time;         // 0x280  move_length / move_speed, seconds (confirmed: code)
+    float    move_time_inverse; // 0x284
+    float    move_elapsed;      // 0x288  set 0 at the segment's start (guess: the time elapsed on it)
+    char     _pad28c[8];
     float    moving;            // 0x294  non-zero while moving (confirmed: Dump "Is Moving")
     char     _pad298[0x1B0];
     int32_t  terrain_height;    // 0x448  0x7FFFFFFF = unset (confirmed: get_terrain_height)
     int32_t  grid_x;            // 0x44C  (confirmed: Dump "Location"; live)
     int32_t  grid_y;            // 0x450
-    float    orientation;       // 0x454  radians (confirmed: SetOrientation)
+    float    orientation;       // 0x454  radians (confirmed: SetOrientation); maybe_Positioned::place_offset turns offsets by it
     char     _pad458[0x1C];
     float    scale[3];          // 0x474  (confirmed: maybe_Game::Components::Render::update_transform)
     char     _pad480;
@@ -1300,7 +1306,16 @@ struct ActiveSkillInstance {
     DatRowRef action_type;            // 0x48 ActionTypes row (confirmed: the ctor)
     void *granted_effect;             // 0x58: GrantedEffectsPerLevelRow handle {row*, Resource*}; that row's +0 the GrantedEffects row (the name) (confirmed: dat_gepl_get_active_skill, the Actor dump; confirmed live [0x6b1d2c23])
     void *granted_effect_table;       // 0x60
-    uint8_t _068[0xB8 - 0x68];
+    uint8_t _068[0x70 - 0x68];        // 0x68 a u8 from the packet (maybe_read_skill_level_ref)
+    void *stat_set_level;             // 0x70 set 0's GrantedEffectStatSetsPerLevel row (handle; confirmed: maybe_skill_level_ref_copy from maybe_read_skill_created)
+    void *stat_set_level_table;       // 0x78
+    void *stat_set_next_level;        // 0x80 the same StatSet's next level row (handle)
+    void *stat_set_next_level_table;  // 0x88
+    uint32_t stat_set_level_arg;      // 0x90 a u32 from the packet
+    uint8_t _094[4];
+    void *stat_set_levels_begin;      // 0x98 vector of 40-byte {row handle, next row handle, u32}: the additional sets'
+    void *stat_set_levels_end;        // 0xA0
+    uint8_t _0a8[0xB8 - 0xA8];
     struct ActiveSkillManager *manager; // 0xB8 its manager (guess: decompiled use)
     uint8_t _0c0[8];
     uint32_t detached_host_id;        // 0xC8 entity id of the detached host; Skills::ActiveSkillManager::CreateAction looks up a parent skill when set (confirmed: maybe_Skills::ActiveSkillInstance::get_detached_host)
@@ -1808,7 +1823,8 @@ struct AnimationEvent {
     uint16_t hash;                    // 0x38 h16(name) | 0x8000, h16 = the action type hash. confirmed: "contact" = 0x9B8D, the hash maybe_Actions::Action::trigger_contact writes
     uint8_t _3a[6];
     struct AnimationEvent *next_named;// 0x40 next named standard event (the chain find_event walks)
-    float contact_offset[3];          // 0x48 "contact" events: 3 floats read by action slot 183. guess: the contact point relative to the performer
+    float contact_offset[3];          // 0x48 "contact" events: the point from the performer a geometry row's kind 3 stands for (maybe_Actions::place_event_offset); also read by action slot 183. confirmed: code [0x6b1e2cdf]
+    float second_offset[3];           // 0x54 a second such point, kind 10 (maybe_Actions::event_second_offset); unset when all zero. confirmed: code
 };
 
 // One entry of melee_data.damage_patterns of an animation controller file,
@@ -1859,7 +1875,7 @@ struct DamagePattern {
 // Where a geometry hit lands (maybe_Actions::GeometryAttackBase::GetTargetData),
 // 32 bytes, grid units. confirmed: code
 struct GeometryTargetData {
-    IVec2 origin;                     // 0x00 the performer's position, or Action.location when flags & 0x2000
+    IVec2 origin;                     // 0x00 grid: the performer's position, or Action.location when flags & 0x2000 (maybe_Actions::GeometryAttackBase::GetTargetData); a circle hit is centred here
     IVec2 vector;                     // 0x08 origin -> target. confirmed live [0x6b1d2c23]: a flamethrower turret's clones, constant length 2173.9 = 200 cells x 250/23 (so world units there; guess)
     float _10[2];                     // 0x10 Vector2f (rotation)
     float direction[2];               // 0x18 unit direction
@@ -1877,12 +1893,12 @@ struct GeometryAttackAction {
     IVec2 origin;                     // 0x54C grid
     IVec2 target;                     // 0x554 grid; the base radius is |target - origin| when skill stat 17077 is 0 (Actions::GeometryAttackBase::get_base_radius)
     IVec2 last_origin;                // 0x55C last GeometryTargetData origin
-    float delay;                      // 0x564 seconds: GeometryAttackRow.delay_ms / 1000 (/ the animation speed when GeometryAttackRow.delay_scaled_by_speed)
-    float elapsed;                    // 0x568 seconds. guess: time left = delay - elapsed (the FrameMove that advances it is not decoded); confirmed live [0x6b1d2c23]: a turret clone read delay 0.004, elapsed 0.4
-    float tick;                       // 0x56C GeometryAttackRow.tick_ms / 1000 (default 0.033)
+    float delay;                      // 0x564 seconds: GeometryAttackRow.delay_ms / 1000 (/ the animation speed when GeometryAttackRow.delay_scaled_by_speed): the hit period. Once `duration` is 0 it counts down, the clone hitting every `tick` and as it reaches 0, each object once; then the clone ends unless `expanding`. confirmed: Actions::GeometryAttackBase::channel_frame_move
+    float elapsed;                    // 0x568 OnContact sets 0; not read by the clone's step. confirmed live [0x6b1d2c23]: a turret clone read delay 0.004, elapsed 0.4
+    float tick;                       // 0x56C GeometryAttackRow.tick_ms / 1000 (default 0.033), counted down between hits
     float _570;                       // 0x570 GeometryAttackRow._0ee / 1000
-    float duration;                   // 0x574 seconds, an expanding/sweeping hit (GeometryAttackRow.duration_ms)
-    uint8_t expanding;                // 0x578 no delay and a duration
+    float duration;                   // 0x574 seconds, GeometryAttackRow row+0x152 ms (/ the animation speed likewise): the wait before the first hit, counted down first (the clone does nothing else meanwhile). confirmed: Actions::GeometryAttackBase::channel_frame_move
+    uint8_t expanding;                // 0x578 set when delay <= 0.01 s and duration > 0.01 s: one hit once the wait is over
     uint8_t _579[3];
     struct GeometryTargetData hit;    // 0x57C where the delayed hit lands
     uint8_t _59c[4];
@@ -1905,7 +1921,11 @@ struct GeometryAttackRow {
     DatList hit_effects;              // 0x014
     int32_t delay_ms;                 // 0x024 before the hit (or a speed: width / delay_ms when _111 is set)
     int32_t shape;                    // 0x028 1 circle, 2 cone, 3 rectangle, 4 cone with length, 5 triangle
-    uint8_t _02c[0x45 - 0x2C];
+    int32_t centre_kind;              // 0x02C where the shape stands: a kind of point (Actions::GeometryAttackBase::CalculateCentrePosition; monsters.md "Geometry attacks")
+    uint8_t _030[0x39 - 0x30];
+    int32_t to_kind;                  // 0x039 its direction's "to" point (Actions::GeometryAttackBase::CalculateToDirection)
+    int32_t from_kind;                // 0x03D its direction's "from" point (Actions::GeometryAttackBase::CalculateFromDirection)
+    uint8_t _041[0x45 - 0x41];
     uint8_t area_scales_size;         // 0x045 radius/length scale with the area of effect
     uint8_t _046;
     DatList weightings;               // 0x047 [i32] effect weights (m_Weightings)

@@ -32,6 +32,22 @@ constexpr float kMaxMiter = 4.0f;
 
 }  // namespace
 
+std::vector<Pt> circle_points(float r) {
+    const int n = std::clamp(static_cast<int>(r * 2.5f), 10, 24);
+    std::vector<Pt> p(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(n);
+        p[static_cast<std::size_t>(i)] = {r * std::cos(a), r * std::sin(a)};
+    }
+    return p;
+}
+
+std::uint32_t with_opacity(std::uint32_t argb, float k) {
+    const auto a =
+        static_cast<std::uint32_t>(static_cast<float>(argb >> 24) * std::clamp(k, 0.0f, 1.0f));
+    return (a << 24) | (argb & 0x00FFFFFFu);
+}
+
 const UiSites* ui_sites(std::string* why) {
     static std::optional<UiSites> found;
     if (found) {
