@@ -490,7 +490,14 @@ void build(const gu::ControlSites& s, uintptr_t ui_root) {
     const uintptr_t button = need(s, holder, kMenuButtonId);
     gu::take_out(s, panel);
     gu::take_out(s, button);
-    gu::add_child(s, ui_root, panel);
+    // Among the game's side panels in the UI root's children (just after the
+    // character panel), so that what the game draws over them (the HUD's
+    // orbs) is drawn over ours too.
+    const auto beside = gu::child_index(ui_root, game_panel(ui_root));
+    if (!beside) {
+        throw std::runtime_error("the character panel is not a child of the UI root");
+    }
+    gu::insert_child(s, ui_root, *beside + 1, panel);
     gu::add_child(s, menu, button);
 
     Panel p;
@@ -565,6 +572,16 @@ void build(const gu::ControlSites& s, uintptr_t ui_root) {
     e.add("what", "built");
     e.raw("ours", layout_json(s, panel, {L"title_bar", L"bottom_art", L"title", L"close", L"page"}));
     e.raw("game", layout_json(s, game_panel(ui_root), {L"label_title", L"close_button", L"client_area"}));
+    // The draw order: where ours, the character panel and the HUD are among
+    // the UI root's children.
+    const auto index = [&](uintptr_t c) -> std::int64_t {
+        const auto i = gu::child_index(ui_root, c);
+        return i ? static_cast<std::int64_t>(*i) : -1;
+    };
+    e.add("children", static_cast<std::uint64_t>(gu::child_count(ui_root)))
+        .add("ours_at", index(panel))
+        .add("character_at", index(game_panel(ui_root)))
+        .add("hud_at", index(game::read_ptr(ui_root + o::kUiRootHud)));
     events().write(std::move(e));
 }
 
@@ -621,6 +638,15 @@ void update(const gu::ControlSites& s, uintptr_t ui_root) {
         set_status(s, "The tab: " + name);
         say("tab", name);
     }
+}
+
+bool close_on_escape(const gu::ControlSites& s) {
+    if (!g_panel || !gu::visible(g_panel->panel)) {
+        return false;
+    }
+    set_open(s, false);
+    say("closed", "Esc");
+    return true;
 }
 
 void on_event(const gu::ControlSites& s, uintptr_t id, uintptr_t arg) {

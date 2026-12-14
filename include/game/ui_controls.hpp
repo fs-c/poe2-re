@@ -57,8 +57,13 @@ void load_ui(const ControlSites& s, std::uintptr_t control, const std::wstring& 
 [[nodiscard]] std::size_t child_count(std::uintptr_t control);
 [[nodiscard]] std::uintptr_t child_at(std::uintptr_t control, std::size_t index);
 [[nodiscard]] std::uintptr_t parent(std::uintptr_t control);
-// `child` (with no parent) the last of `parent`'s children.
+// `child` (with no parent) the last of `parent`'s children, or at `index`
+// among them (children draw in their order: a later one over an earlier).
 void add_child(const ControlSites& s, std::uintptr_t parent, std::uintptr_t child);
+void insert_child(const ControlSites& s, std::uintptr_t parent, std::size_t index,
+                  std::uintptr_t child);
+// Where `child` is among `parent`'s children; nothing when it is not one.
+[[nodiscard]] std::optional<std::size_t> child_index(std::uintptr_t parent, std::uintptr_t child);
 // `child` taken out of its parent's children and returned (its parent
 // cleared); 0 when it has no parent.
 std::uintptr_t take_out(const ControlSites& s, std::uintptr_t child);

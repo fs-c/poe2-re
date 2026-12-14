@@ -241,7 +241,21 @@ uintptr_t parent(uintptr_t control) {
 }
 
 void add_child(const ControlSites& s, uintptr_t parent_, uintptr_t child) {
-    fn<InsertFn>(s.insert_child)(parent_ + o::kUiChildrenHolder, child_count(parent_), child);
+    insert_child(s, parent_, child_count(parent_), child);
+}
+
+void insert_child(const ControlSites& s, uintptr_t parent_, std::size_t index, uintptr_t child) {
+    fn<InsertFn>(s.insert_child)(parent_ + o::kUiChildrenHolder, index, child);
+}
+
+std::optional<std::size_t> child_index(uintptr_t parent_, uintptr_t child) {
+    const std::size_t n = child_count(parent_);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (child_at(parent_, i) == child) {
+            return i;
+        }
+    }
+    return std::nullopt;
 }
 
 uintptr_t take_out(const ControlSites& s, uintptr_t child) {
@@ -249,11 +263,8 @@ uintptr_t take_out(const ControlSites& s, uintptr_t child) {
     if (p == 0) {
         return 0;
     }
-    const std::size_t n = child_count(p);
-    for (std::size_t i = 0; i < n; ++i) {
-        if (child_at(p, i) == child) {
-            return fn<RemoveAtFn>(s.remove_child_at)(p + o::kUiChildrenHolder, i);
-        }
+    if (const auto i = child_index(p, child)) {
+        return fn<RemoveAtFn>(s.remove_child_at)(p + o::kUiChildrenHolder, *i);
     }
     return 0;
 }

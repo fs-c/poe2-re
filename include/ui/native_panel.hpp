@@ -22,6 +22,10 @@ void serve_files();
 // root, or the game took it down), and kept up to date.
 void update(const game::ui::ControlSites& s, std::uintptr_t ui_root);
 
+// Esc reached the UI root's key handler: the panel closed when it is open
+// (true: the key is taken).
+bool close_on_escape(const game::ui::ControlSites& s);
+
 // A delegate the panel connected fired (game::ui::connect's id).
 void on_event(const game::ui::ControlSites& s, std::uintptr_t id, std::uintptr_t arg);
 

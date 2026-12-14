@@ -180,7 +180,7 @@ void render_unload();
 
 // ---- ui_hooks.cpp ----------------------------------------------------------
 
-// file_open_read_all and the in-game UI root's update, planned as hooks
+// file_open_read_all, the in-game UI root's update and key handler, planned as hooks
 // (logged; left out when not found).
 void hook_ui();
 // Once the hooks are in (the start's thread): the controls' events reach the

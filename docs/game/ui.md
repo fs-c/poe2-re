@@ -265,8 +265,17 @@ The overlay's panel (`ui/native_panel.cpp`, `game/ui_controls.cpp`) is made
 of these controls, laid out as a side panel docked left (above, "Side
 panels"; `aspect_mode = scaley` gives scale mode 2; a Picture keeps a 1 x 1
 size whatever its `size`, so the art is Frames' backgrounds; the close
-button's size is copied from the character panel's). **Confirmed live
-[0x6b1e2cdf]**:
+button's size is copied from the character panel's). It is put among
+the UI root's children just after the character panel: the children draw
+in their order, and the HUD comes later (live [0x6b1e2cdf]: of 137
+children, the character panel at 35, the HUD at 103), so the HUD's orbs
+are drawn over it as over the game's side panels. Esc closes it: the UI
+root's key handler (`maybe_UserInterface_MouseAndKeyboard::handle_escape`,
+connected by the root's ctor to its ControlManager's key event) is hooked;
+with the panel open, Esc closes it and is marked handled, so the game
+neither closes a window of its own nor opens the Esc menu. (The game's
+`open_panels` cannot hold it: closing one there calls a vslot only an
+InGame::Panel has.) **Confirmed live [0x6b1e2cdf]**:
 
 - Its .ui file is served by the overlay: its hook on `file_open_read_all`
   fills the stream buffer itself for paths under `Metadata/UI/poe2-re/`

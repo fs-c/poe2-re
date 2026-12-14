@@ -544,6 +544,21 @@ inline constexpr std::uint32_t kUiChildrenHolder = 0x08;
 // update of every frame.
 inline constexpr std::uint32_t kUiRootHud = 0x3B8;
 inline constexpr std::uint32_t kUiRootOnUpdateSlot = 44;
+// The in-game UI root's key handler (maybe_UserInterface_MouseAndKeyboard::
+// handle_escape(this, ?, key event*)): its ctor connects it to the
+// ControlManager's key event (lea of it after `mov rcx, [rsi+90h]; add rcx,
+// 19h`: disp at 14, 7 long). Esc there closes the topmost of the game's own
+// windows, else opens the Esc menu. The key event: handled (u8, set by a
+// handler that took the key), the virtual key (i32), a byte that makes the
+// handler ignore Esc when set (meaning unknown).
+inline constexpr std::string_view kUiRootKeyHandlerSiteAob =
+    "48 8B 8E 90 00 00 00 48 83 C1 19 48 8D 05 ?? ?? ?? ??";
+inline constexpr std::uint32_t kUiRootKeyHandlerSiteLea = 11;
+inline constexpr std::uint32_t kLeaDisp = 3;
+inline constexpr std::uint32_t kLeaLen = 7;
+inline constexpr std::uint32_t kKeyEventHandled = 0x0;
+inline constexpr std::uint32_t kKeyEventKey = 0x4;
+inline constexpr std::uint32_t kKeyEventIgnoreEscape = 0x8;
 // BasicButton's click (signal a, the button the argument); a Button's text
 // is its Label child.
 inline constexpr std::uint32_t kButtonClicked = 0x2D0;

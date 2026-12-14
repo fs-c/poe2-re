@@ -1,7 +1,8 @@
 // The hooks for the overlay's own UI, built of the game's controls
 // (ui/native_panel.hpp): the game's file reads (game/game_files.hpp), our .ui
 // files served; the in-game UI root's update, where the panel is made and
-// kept; the events of its controls (game/ui_controls.hpp), dispatched here.
+// kept; its key handler, where Esc closes the panel; the events of its
+// controls (game/ui_controls.hpp), dispatched here.
 
 #include "parts.hpp"
 
@@ -9,6 +10,7 @@
 #include "game/image.hpp"
 #include "game/memory.hpp"
 #include "game/offsets.hpp"
+#include "game/pattern.hpp"
 #include "game/ui_controls.hpp"
 #include "ui/native_panel.hpp"
 
@@ -29,8 +31,10 @@ struct PathView {
 };
 using ReadAllFn = void (*)(void* streambuf, PathView* path, char raw, char no_throw);
 using UiUpdateFn = std::uint64_t (*)(void* ui_root, float a, float b);
+using UiKeyFn = void (*)(void* ui_root, void* a, std::uint8_t* key_event);
 ReadAllFn g_orig_read_all = nullptr;
 UiUpdateFn g_orig_ui_update = nullptr;
+UiKeyFn g_orig_ui_key = nullptr;
 const g::FileSites* g_files = nullptr;
 const gu::ControlSites* g_controls = nullptr;
 
@@ -50,6 +54,7 @@ thread_local std::uintptr_t t_ui_root = 0;
 thread_local std::uintptr_t t_id = 0;
 thread_local std::uintptr_t t_arg = 0;
 thread_local std::string t_thrown;
+thread_local bool t_closed = false;
 
 void step_update() {
     if (g_take_down.load()) {
@@ -58,6 +63,10 @@ void step_update() {
         return;
     }
     ui::native::update(*g_controls, t_ui_root);
+}
+
+void step_escape() {
+    t_closed = ui::native::close_on_escape(*g_controls);
 }
 
 void step_event() {
@@ -142,6 +151,25 @@ std::uint64_t hk_ui_update(void* ui_root, float a, float b) {
     return g_orig_ui_update(ui_root, a, b);
 }
 
+// Esc closes the panel before the game sees the key (which would close a
+// window of its own, or open the Esc menu).
+void hk_ui_key(void* ui_root, void* a, std::uint8_t* ev) {
+    HookScope in_hook;
+    namespace o = g::off;
+    if (!g_unloading.load() && ev != nullptr && ev[o::kKeyEventHandled] == 0 &&
+        *reinterpret_cast<const std::int32_t*>(ev + o::kKeyEventKey) == VK_ESCAPE &&
+        ev[o::kKeyEventIgnoreEscape] == 0) {
+        t_closed = false;
+        run(&step_escape, "Esc");
+        if (t_closed) {
+            ev[o::kKeyEventHandled] = 1;
+            return;
+        }
+    }
+    GameCallScope game;
+    g_orig_ui_key(ui_root, a, ev);
+}
+
 }  // namespace
 
 void hook_ui() {
@@ -156,7 +184,21 @@ void hook_ui() {
             why = "the UI root's OnUpdate slot is not code of the game";
         }
     }
-    const bool ok = g_controls != nullptr && g::rva(ui_update) != 0 && gu::delegates_init(&why);
+    std::uintptr_t ui_key = 0;
+    if (g_controls != nullptr && g::rva(ui_update) != 0) {
+        std::string w;
+        const auto site = g::find_unique(g::off::kUiRootKeyHandlerSiteAob, &w);
+        const auto target = site ? g::rip_target(*site + g::off::kUiRootKeyHandlerSiteLea,
+                                                 g::off::kLeaDisp, g::off::kLeaLen)
+                                 : std::nullopt;
+        if (target) {
+            ui_key = *target;
+        } else {
+            why = "the UI root's key handler: " + (site ? std::string("unreadable") : w);
+        }
+    }
+    const bool ok = g_controls != nullptr && g::rva(ui_update) != 0 && ui_key != 0 &&
+                    gu::delegates_init(&why);
     auto e = host_event("ui_hooks", ok);
     if (!ok) {
         e.add("why", why);
@@ -169,8 +211,11 @@ void hook_ui() {
             reinterpret_cast<void**>(&g_orig_read_all), "file_open_read_all");
     hook_fn(reinterpret_cast<void*>(ui_update), reinterpret_cast<void*>(&hk_ui_update),
             reinterpret_cast<void**>(&g_orig_ui_update), "ui_root_update");
+    hook_fn(reinterpret_cast<void*>(ui_key), reinterpret_cast<void*>(&hk_ui_key),
+            reinterpret_cast<void**>(&g_orig_ui_key), "ui_root_key");
     e.hex("open_read_all", g::rva(g_files->open_read_all))
         .hex("ui_update", g::rva(ui_update))
+        .hex("ui_key", g::rva(ui_key))
         .hex("load_ui_file", g::rva(g_controls->load_ui_file));
     events().write(std::move(e));
 }
