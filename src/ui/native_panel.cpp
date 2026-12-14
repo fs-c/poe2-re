@@ -10,12 +10,15 @@
 #include <shlobj.h>
 
 #include <array>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace poe2::ui::native {
 namespace {
@@ -55,38 +58,76 @@ end
 
 template StackLayout
 	id = TEMPLATE_POE2RE_TAB;
-	width = 700;
+	width = 866;
 	auto_size = false, true;
 	padding = 20, 20, 20, 20;
 end
 
+// A side panel as the game's own (UI::Controls::InGame::Panel, whose ctor
+// builds the Options panel's frame and the others'): docked left, the full
+// height, 986 wide in the height's units; PanelFiller in a Border2 frame;
+// the PanelTitleBar art with the title in black over it; the close button
+// at the top right (its size the game's, set in code).
 begin Frame
 	id = poe2re_panel;
 	propagate_properties = false;
 	visible = false;
-	location = 200, 140;
-	width = 820;
-	auto_size = false, true;
-	padding = 40, 30, 40, 30;
-	background = "Art/2DArt/UIImages/Common/Background1", tile;
+	aspect_mode = scaley;
+	location = 0, 0;
+	width = 986;
+	height = 100%;
+	background = "Art/2DArt/UIImages/Common/PanelFiller", stretch;
 	border = normal,
-		"Art/2DArt/UIImages/Common/OrnateTopLeft", "Art/2DArt/UIImages/Common/OrnateTop", "Art/2DArt/UIImages/Common/OrnateTopRight",
-		"Art/2DArt/UIImages/Common/OrnateLeft", "Art/2DArt/UIImages/Common/OrnateRight",
-		"Art/2DArt/UIImages/Common/OrnateBottomLeft", "Art/2DArt/UIImages/Common/OrnateBottom", "Art/2DArt/UIImages/Common/OrnateBottomRight";
+		"Art/2DArt/UIImages/Common/Border2TopLeft", "Art/2DArt/UIImages/Common/Border2Top", "Art/2DArt/UIImages/Common/Border2TopRight",
+		"Art/2DArt/UIImages/Common/Border2Left", "Art/2DArt/UIImages/Common/Border2Right",
+		"Art/2DArt/UIImages/Common/Border2BottomLeft", "Art/2DArt/UIImages/Common/Border2Bottom", "Art/2DArt/UIImages/Common/Border2BottomRight";
 	border_position = inside;
+
+	// Its art where InGame::Panel draws it, inside the border: the title bar
+	// at the top, the bottom piece (the Options panel's) at the bottom (the
+	// sizes the character panel's art has, read live [0x6b1e2cdf]: 970 x 124
+	// and 970 x 316); the title and the close button where the character
+	// panel has them (label_title at 0, 86, 986 x 42; close_button at 911,
+	// 80, 41 x 41).
+	begin Frame
+		id = title_bar;
+		location = 8, 8;
+		size = 970, 124;
+		background = "Art/2DArt/UIImages/Common/PanelTitleBar", stretch;
+	end
+
+	begin Frame
+		id = bottom_art;
+		location = 8, 1276;
+		size = 970, 316;
+		background = "Art/2DArt/UIImages/Common/PanelBottom", stretch;
+	end
+
+	begin Label
+		id = title;
+		location = 0, 86;
+		size = 986, 42;
+		auto_size = false;
+		text_align = MiddleCentre;
+		font = Fonts[ "Panel" ].Title;
+		foreground_colour = Colours.Black;
+		text = "poe2-re";
+	end
+
+	begin ImageButton
+		id = close;
+		draw_mode = DrawModeStretched;
+		location = 911, 80;
+		normal_image  = "Art/2DArt/UIImages/Common/ButtonCloseNormal";
+		pressed_image = "Art/2DArt/UIImages/Common/ButtonCloseDown";
+		hover_image   = "Art/2DArt/UIImages/Common/ButtonCloseHover";
+	end
 
 	begin StackLayout
 		id = page;
-		width = 740;
+		location = 40, 150;
+		width = 906;
 		auto_size = false, true;
-
-		begin Label
-			id = title;
-			font = Fonts.LargeSC;
-			foreground_colour = Colours.TitleTextColour;
-			auto_size = true;
-			text = "poe2-re: every control";
-		end
 
 		begin Label based on TEMPLATE_POE2RE_LABEL
 			id = status;
@@ -101,13 +142,8 @@ begin Frame
 
 		begin TabContainer
 			id = tabs;
-			size = 740, 560;
+			size = 906, 980;
 			margin = 0, 8, 0, 8;
-		end
-
-		begin Button based on TEMPLATE_POE2RE_BUTTON
-			id = close;
-			text = "Close";
 		end
 	end
 end
@@ -388,6 +424,49 @@ void show_slider(const Panel& p) {
     gu::set_progress(p.progress, static_cast<float>(v) / 100.0f, kProgressColour);
 }
 
+// A side panel of the game's (an InGame::Panel: the character panel, docked
+// left as ours), the reference for ours.
+uintptr_t game_panel(uintptr_t ui_root) {
+    const uintptr_t p = game::read_ptr(ui_root + game::off::kUiRootCharacter);
+    if (p == 0) {
+        throw std::runtime_error("the UI root has no character panel");
+    }
+    return p;
+}
+
+std::pair<float, float> size_of(uintptr_t control) {
+    const auto wh = game::read<std::array<float, 2>>(control + game::off::kUiSize);
+    if (!wh) {
+        throw std::runtime_error("a control's size cannot be read");
+    }
+    return {(*wh)[0], (*wh)[1]};
+}
+
+// The layout of a panel and of its children with these ids, to compare ours
+// with the game's (once per build).
+std::string layout_json(const gu::ControlSites& s, uintptr_t panel,
+                        std::initializer_list<std::wstring_view> children) {
+    namespace o = game::off;
+    const auto box = [](uintptr_t c) {
+        const auto xy = game::read<std::array<float, 2>>(c + o::kUiPosition);
+        const auto wh = game::read<std::array<float, 2>>(c + o::kUiSize);
+        const auto mode = game::read<std::uint8_t>(c + o::kUiScaleMode);
+        if (!xy || !wh || !mode) {
+            return std::string("null");
+        }
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "{\"x\":%.1f,\"y\":%.1f,\"w\":%.1f,\"h\":%.1f,\"mode\":%u}",
+                      (*xy)[0], (*xy)[1], (*wh)[0], (*wh)[1], unsigned{*mode});
+        return std::string(buf);
+    };
+    std::string out = "{\"panel\":" + box(panel);
+    for (const std::wstring_view id : children) {
+        const uintptr_t c = gu::find_child(s, panel, id);
+        out += ",\"" + utf8(id) + "\":" + (c != 0 ? box(c) : std::string("null"));
+    }
+    return out + "}";
+}
+
 void build(const gu::ControlSites& s, uintptr_t ui_root) {
     namespace o = game::off;
     const uintptr_t menu = hud_menu(s, ui_root);
@@ -421,7 +500,12 @@ void build(const gu::ControlSites& s, uintptr_t ui_root) {
     p.status = need(s, panel, L"page.status");
     p.clock = need(s, panel, L"page.clock");
     p.tabs = need(s, panel, L"page.tabs");
-    const uintptr_t close = need(s, panel, L"page.close");
+    const uintptr_t close = need(s, panel, L"close");
+    // The close button sized as the game's panels' (their ctor sizes it to
+    // its image, which a .ui file cannot say).
+    const uintptr_t game_close = need(s, game_panel(ui_root), L"close_button");
+    const auto [close_w, close_h] = size_of(game_close);
+    gu::set_size(close, close_w, close_h);
 
     const uintptr_t b = need(s, contents, L"tab_buttons.button");
     const uintptr_t green = need(s, contents, L"tab_buttons.green_button");
@@ -477,7 +561,11 @@ void build(const gu::ControlSites& s, uintptr_t ui_root) {
     gu::set_visible(s, panel, load_open());
     g_panel = p;
     g_said_waiting = false;
-    say("built");
+    auto e = events().event("native_ui");
+    e.add("what", "built");
+    e.raw("ours", layout_json(s, panel, {L"title_bar", L"bottom_art", L"title", L"close", L"page"}));
+    e.raw("game", layout_json(s, game_panel(ui_root), {L"label_title", L"close_button", L"client_area"}));
+    events().write(std::move(e));
 }
 
 // Ours are where they were put: the game has not taken them down.

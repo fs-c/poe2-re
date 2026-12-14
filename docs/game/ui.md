@@ -145,6 +145,25 @@ reference space; PoE 2 has one per preset and a mode per control.
 - **Item tooltip**: `UI::Controls::ItemControls::ItemPopup` (its unimplemented
   copy ctor names it); its vtable is not resolved. The hovered item: not found.
 
+## Side panels
+
+The side panels (the character panel, the stash, Options, ...) derive from
+`UI::Controls::InGame::Panel`; its ctor (`UI::Controls::InGame::Panel::Panel`)
+builds the frame they share: docked left or right, scale mode 2, the base
+resolution's full height and 986 wide (unless the subclass passes a width);
+a `Border2*` border, the `PanelFiller` background, the `PanelTitleBar` image
+drawn inside the border at the top, `label_title` (the theme's
+`Fonts[ "Panel" ].Title`, black), `client_area`, and `close_button` (the
+`ButtonClose*` art, sized to its image, at the theme's `CloseButtonOffset`
+from the top right). `maybe_UI::Controls::InGame::OptionsPanel::OptionsPanel`
+adds the Options art (`OptionsMenu/*`, `Common/PanelBottom`).
+**Read live [0x6b1e2cdf]** on the character panel: 986 x 1600;
+`label_title` at 0, 86, 986 x 42; `close_button` at 911, 80, 41 x 41;
+`client_area` at 8, 102, 970 x 1144; its title bar image 970 x 124 and a
+bottom image 970 x 316. A .ui file cannot make an InGame::Panel (not a
+registered type): the overlay's panel copies this frame (below, "Our own
+controls").
+
 ## The .ui language
 
 `UI::Controls::Control::load_ui_file(control, path)` reads a `Metadata/UI/*.ui`
@@ -243,7 +262,11 @@ overlay uses is in `include/game/offsets.hpp`):
 ## Our own controls
 
 The overlay's panel (`ui/native_panel.cpp`, `game/ui_controls.cpp`) is made
-of these controls. **Confirmed live [0x6b1e2cdf]**:
+of these controls, laid out as a side panel docked left (above, "Side
+panels"; `aspect_mode = scaley` gives scale mode 2; a Picture keeps a 1 x 1
+size whatever its `size`, so the art is Frames' backgrounds; the close
+button's size is copied from the character panel's). **Confirmed live
+[0x6b1e2cdf]**:
 
 - Its .ui file is served by the overlay: its hook on `file_open_read_all`
   fills the stream buffer itself for paths under `Metadata/UI/poe2-re/`
