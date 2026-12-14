@@ -1367,6 +1367,8 @@ struct SkillsBarSlot {
 
 // ---- docs/game/ui.md ----------------------------------------------------------
 typedef struct UiRoot UiRoot;
+typedef struct EventSignal EventSignal;
+typedef struct EventEntryVtbl EventEntryVtbl;
 typedef struct EscapeState EscapeState;
 typedef struct PauseScreen PauseScreen;
 
@@ -1477,6 +1479,26 @@ struct UiRoot {
     struct UiControl *panel_b18;     /* 0xB18 the last panel member; a menu-button target */
     uint8_t _padb20[0xB58 - 0xB20];
     struct UiControl *floating_pause_screen; /* 0xB58 the Esc menu that does not pause (in town), a UI::Controls::InGame::FloatingPauseScreen; the root's ctor makes it (confirmed: create_floating_pause_screen [0x6b1d2c23]); confirmed live [0x6b1d2c23]: shown with Esc in town, its visible flag follows the menu */
+};
+
+/* An event's signal (ui.md "Events"): a control's event is a 1-byte member
+   whose address keys the signal in a global map, one map per signature, each
+   with its getter (maybe_event_get_signal_a, maybe_event_get_signal_b, ...:
+   (event member*, out shared_ptr<EventSignal>, bool create)). The entries
+   are type-erased, back to back: each starts with its vtable (EventEntryVtbl),
+   a null vtable ends them (confirmed: the getters, maybe_event_signal_grow
+   and the connect helpers [0x6b1e2cdf]; confirmed live [0x6b1e2cdf]: the
+   overlay's panel appends its own entries). */
+struct EventSignal {
+    void *iterations;            /* 0x000 the firings under way (a chain); maybe_event_signal_grow moves their positions when it moves the entries (confirmed) */
+    uint8_t *entries;            /* 0x008 the entries: inline_entries until grown, then the heap (confirmed) */
+    uint8_t inline_entries[104]; /* 0x010 the first entries; once grown, the first 8 bytes hold the heap buffer's capacity (doubled each time, 256 at first) (confirmed) */
+};
+struct EventEntryVtbl {
+    void *(*destroy)(void *entry, uint32_t flags); /* 0 the entry's destructor; flags & 1 frees it (confirmed) */
+    uint64_t (*size)(void *entry);                 /* 1 the entry's size, the step to the next (confirmed) */
+    uint32_t (*kind)(void *entry);                 /* 2 2 for the game's plain lambdas, 0 for others (meaning a guess: how it may be moved) */
+    void (*invoke)(void *entry, void *arg);        /* 3 the call; the arguments are the signature's (confirmed) */
 };
 
 /* States::EscapeState, the game state of the Esc menu that pauses

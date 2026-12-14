@@ -11,10 +11,14 @@
 //   input.cpp       the game window's subclass: input to ImGui, Ctrl+wheel to the game's map
 //   render_hooks.cpp   the hooks on the game's render tasks: the game map's
 //                      (game/game_map.hpp), the world view's (game/world_view.hpp)
+//   ui_hooks.cpp    the hooks for the overlay's panel of the game's controls
+//                   (ui/native_panel.hpp): the game's file reads, the UI
+//                   root's update, the controls' events
 //
 // Threads: the loader's remote threads (prepare, start, uninstall), the
 // game's render thread (Present), its window thread (the window procedure),
-// its render tasks on Job2 workers (the render hooks).
+// its render tasks on Job2 workers (the render hooks), its main thread (the
+// UI root's update, the controls' events).
 
 #include "base/event_log.hpp"
 #include "host/crash.hpp"
@@ -173,6 +177,19 @@ void dx12_shutdown();
 void hook_render();
 // Once no thread is in a hook: what the game map changed in the game put back.
 void render_unload();
+
+// ---- ui_hooks.cpp ----------------------------------------------------------
+
+// file_open_read_all and the in-game UI root's update, planned as hooks
+// (logged; left out when not found).
+void hook_ui();
+// Once the hooks are in (the start's thread): the controls' events reach the
+// panel.
+void ui_started();
+// First in uninstall, the hooks still in: the panel taken down in the UI
+// root's update (waited for a while; when none runs, the controls left in
+// the game do nothing from here on).
+void ui_unload();
 
 // ---- input.cpp -------------------------------------------------------------
 

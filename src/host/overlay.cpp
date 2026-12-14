@@ -148,6 +148,7 @@ bool prepare_overlay() {
         return false;
     }
     hook_render();
+    hook_ui();
     g_prepare_ms =
         std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
     g_prepared = true;
@@ -195,6 +196,7 @@ bool start_overlay() {
                                                                from)
                           .count());
     events().write(std::move(e));
+    ui_started();
     report(Status::Hooked);
     return true;
 }
@@ -204,6 +206,8 @@ bool uninstall_overlay() {
         return true;
     }
     events().write(host_event("uninstall"));
+    // The panel's controls out of the game while the hooks still run.
+    ui_unload();
     g_unloading.store(true);
     // No thread comes into a hook from here on: the game calls its own
     // functions again, and the window its own procedure.

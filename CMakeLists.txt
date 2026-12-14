@@ -71,6 +71,7 @@ add_library(poe2-inproc SHARED
     src/host/input.cpp
     src/host/crash.cpp
     src/host/render_hooks.cpp
+    src/host/ui_hooks.cpp
     src/game/access.cpp
     src/game/capture.cpp
     src/game/image.cpp
@@ -83,7 +84,10 @@ add_library(poe2-inproc SHARED
     src/game/danger.cpp
     src/game/world_view.cpp
     src/game/ui_pen.cpp
+    src/game/game_files.cpp
+    src/game/ui_controls.cpp
     src/ui/panel.cpp
+    src/ui/native_panel.cpp
     ${POE2_BUILD_ID}
 )
 set_target_properties(poe2-inproc PROPERTIES PREFIX "" OUTPUT_NAME "poe2-inproc")

@@ -36,10 +36,11 @@ widgets derive. The known vtable slots are in the comment of
   the .ui file). `UI::Controls::Control::find_child_by_path` takes a dotted
   path ("a.b.c") from the "children holder" (`&UiControl.self`); the
   PauseScreen looks up "escape_menu_inner" with it.
-  `maybe_UI::Controls::Control::insert_child` appends.
+  `UI::Controls::Control::insert_child` appends.
 - **Size** is virtual (Control vslots 18/19 width/height, 20 the pair); the
   widget base keeps it in `UiWidget.width/height`.
-- **Visible**: flag 0x800, set by `UI::Controls::Control::show`; tested by
+- **Visible**: flag 0x800, set by `UI::Controls::Control::show` (and
+  `UI::Controls::Control::set_visible`); tested by
   `UserTogglePanel` and hundreds of `OnUpdate`s. A control is on screen only
   if every parent is visible too (guess: PoE 1's walk; not seen as a
   function).
@@ -143,6 +144,132 @@ reference space; PoE 2 has one per preset and a mode per control.
   minimap hang off `UiRoot.maps` (rendering.md, world.md "Minimap").
 - **Item tooltip**: `UI::Controls::ItemControls::ItemPopup` (its unimplemented
   copy ctor names it); its vtable is not resolved. The hovered item: not found.
+
+## The .ui language
+
+`UI::Controls::Control::load_ui_file(control, path)` reads a `Metadata/UI/*.ui`
+file (through `file_open_read_all`, data.md "File system") and makes its
+top-level blocks the control's children. The parser
+(`maybe_UI::ui_scanner_init`, `ui_parser_property_assignment`) collects every
+error as "path(line, col): error: ..." (also into the game's log) and, when
+there was one, removes **all** of the control's children and throws a
+`RuntimeError` with them joined; load only into a control of one's own.
+What the game's files show (dumped live [0x6b1e2cdf]):
+
+```
+<DEFINITIONS>
+const $x = 47;                         // constants, arithmetic: $x * 2 + 1
+template Button                        // a template: "begin Button based on T_BUTTON"
+	id = T_BUTTON;
+	height = Sizes[ "Button" ].Size.Height;
+end
+
+begin Frame                            // a control of a registered type
+	id = my_frame;                     // UiControl.name (find_child_by_path); not a keyword ("text" is one)
+	location = 200, 140;  size = 820, 400;   width = 90%;   auto_size = false, true;
+	float = center;  vertical_float = middle;  margin = 0, 4, 0, 4;  padding = 40, 30, 40, 30;
+	background = "Art/2DArt/UIImages/Common/Background1", tile;   background_colour = argb( 255, 0, 0, 0 );
+	border = normal, <8 Art/... paths>;  border_position = inside;
+	visible = false;  propagate_properties = false;
+	begin Label
+		text = { LocKey };   text = "a string";   font = Fonts.NormalSC;   foreground_colour = Colours.LabelTextColour;
+		tip_text = "a tooltip";            // a Popup made and attached (ui_parser_tip_text_assignment)
+	end
+end
+```
+
+Fonts and colours are the theme's (`Fonts.Normal`, `Fonts[ "TextBox" ].Normal`,
+`Colours.TitleTextColour`, ...). The registered types are
+`register_all_control_types`' (57: Frame, Label, Button, GreenButton,
+IconLabelButton, ImageButton, CheckBox, TextBox, ComboBox, FourComboBox,
+ProgressBar, Picture, Popup, StackLayout, FlowLayout, TabContainer,
+ScrollableFrame, CollapsableFrame, Table, ContextMenu, ... and the HUD's
+own). No slider is registered. Classes with no keywords of their own
+(TabContainer, ScrollableFrame, CollapsableFrame, ProgressBar) take only the
+common ones; a TabContainer's tabs and a slider are made in code.
+
+## Events
+
+A control's event is a 1-byte member; its address keys the signal
+(`EventSignal`) in a global map, one per signature, each with its getter
+(`maybe_event_get_signal_a`: BasicButton's click, CheckBox's change, the
+combo boxes' pick, the slider's change, CollapsableFrame's collapse and
+expand; `maybe_event_get_signal_b`: Label's and TextBox's text change;
+`maybe_event_get_signal_textbox`: the TextBox's own; others for the
+TabContainer's). Firing calls every entry's `EventEntryVtbl.invoke`; a
+control's destruction takes its signals out. The game's connect helpers (and
+the overlay, `game::ui::connect`) append an entry after the last one,
+growing the buffer with `maybe_event_signal_grow` when the entry and the
+terminator do not fit.
+
+Per control (each named in the database, its comment saying how; what the
+overlay uses is in `include/game/offsets.hpp`):
+
+- **Label**: its text interface (`Label::get_text_iface`): `Label::get_text`
+  (a view of the control's own string), `Label::set_text` (takes a
+  `std::wstring&&` and frees it: the string must be the game's,
+  `wstring_assign`), `Label::set_text_colour`. `Label::on_text_changed` fires
+  the change only when the text changed.
+- **TextBox** (a Label): typing fires the Label's change
+  (`TextBox::on_char` -> `TextBox::insert_char`); no submit event: Enter goes
+  on to the Control's key-down event. Its text-input interface
+  (`TextBox::get_text_input_iface`): `TextBox::set_mode` (password, digits,
+  ...), `TextBox::set_empty_text`. Focus: `ControlManager::set_focus`; the
+  Control's focus events are fired by `Control::on_focus_gained` /
+  `Control::on_focus_lost`.
+- **Button** / **CheckBox** (a Button): the click event of BasicButton; the
+  CheckBox's change, its checked byte and `set_checked` (a vslot; it may
+  notify).
+- **ComboBox**, **FourComboBox**: the item interface (`get_item_interface` of
+  each): `add_item` (text and an empty `std::any` moved from; the first item
+  added is selected), `clear_items`, `get_selected`; `set_selected` does not
+  fire the pick event (`fire_selection_changed` does).
+- **Slider** (two classes, no names of the game's): `ui_create_child_slider`
+  (the Common art), `ui_create_child_options_slider`; the slider interface
+  (`ui_slider_iface_set_value`, `ui_slider_iface_set_range`, ...); a change
+  fires on every step of a drag.
+- **ProgressBar**: a fraction and a colour (no setter in the game: written,
+  then `ProgressBar::update_fill`).
+- **TabContainer**: `TabContainer::add_tab_simple` (a title), then
+  `TabContainer::get_page` gives the page to fill; `get_selected_tab`,
+  `set_selected_tab`; its selection event is of another signature (the old
+  and new index).
+- **ScrollableFrame**: scrolls its direct children by itself (bars shown when
+  they overflow). **CollapsableFrame**: `CollapsableFrame::set_collapsed`
+  (its height kept, hidden).
+- **ColourPicker** (code only): `ColourPicker::ColourPicker`,
+  `ColourPicker::SetColour`; its change is an inline signal of its own.
+
+## Our own controls
+
+The overlay's panel (`ui/native_panel.cpp`, `game/ui_controls.cpp`) is made
+of these controls. **Confirmed live [0x6b1e2cdf]**:
+
+- Its .ui file is served by the overlay: its hook on `file_open_read_all`
+  fills the stream buffer itself for paths under `Metadata/UI/poe2-re/`
+  (a `file_streambuf_ctor` buffer, as `file_open_read_all` leaves it).
+- In the in-game UI root's `OnUpdate` (`UiRoot`'s vslot 44, every frame on
+  the main thread): a "Frame" made by `UI::Controls::create_control_by_type_name`
+  gets the file (`load_ui_file`); its top-level blocks are moved
+  (`UI::Controls::Control::remove_child_at`, `UI::Controls::Control::insert_child`)
+  into the UI root (the panel) and into the HUD's menu (`UiRoot.hud`'s
+  "HUDLeft.menu", HUD.ui: an IconLabelButton as the game's own menu
+  buttons); the holder is destroyed (`UI::Controls::destroy_control`).
+- Three tabs (`add_tab_simple`, `get_page`) take the contents of a third
+  block; the combo boxes their items; a slider is made in its slot; the
+  ProgressBar follows it. A parse error comes back as the message the game
+  threw.
+- Text set from the update (`Label::set_text`) shows; `UI::Controls::Control::set_visible`
+  opens and closes the panel; taking it down (before the DLL goes) is
+  `remove_child_at` and `destroy_control`, in the update.
+- Its entries in the signals are not the DLL's code: a page of their own,
+  never freed, that calls the overlay while it is loaded and nothing after
+  (an entry the game keeps then does no harm).
+
+To confirm live: the events (the clicks, the CheckBox, the TextBox's typing,
+the combo boxes' picks, the slider's drag), whether the open dropdowns draw
+outside the panel, and whether the game's hotkeys stop while the TextBox has
+the focus.
 
 ## What covers the view
 

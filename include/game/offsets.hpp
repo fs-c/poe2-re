@@ -456,6 +456,157 @@ inline constexpr std::uint32_t kUiRootWorldMap = 0x7C8;     // WorldScreen, the 
 inline constexpr std::uint32_t kUiRootPanelsBegin = 0x748;
 inline constexpr std::uint32_t kUiRootPanelsEnd = 0xB18;  // inclusive
 
+// ---- Files (data.md "File system") -----------------------------------------
+
+// file_open_read_all(streambuf*, wstring_view* path, raw, no_throw): a game
+// file into a stream buffer. By its call in file_istream_open (E8 rel32 at
+// kFileOpenReadAllSiteCall, kCallDisp and kCallLen): its own first bytes are
+// a hook's while an overlay is switched to another.
+inline constexpr std::string_view kFileOpenReadAllSiteAob =
+    "48 8B D9 48 83 C1 10 0F 10 02 0F 29 44 24 20 48 8D 54 24 20 E8 ?? ?? ?? ??";
+inline constexpr std::uint32_t kFileOpenReadAllSiteCall = 20;
+// file_streambuf_ctor(streambuf*): the game's file stream buffer, 0xC0
+// bytes; its vslot 0 destroys it (flag 1 frees it too).
+inline constexpr std::string_view kFileStreamBufCtorAob =
+    "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 33 C9 48 8D 05 ?? ?? ?? ?? 48 89 03 0F 57 C0 88 8B "
+    "80 00 00 00";
+inline constexpr std::uint32_t kFileStreamBufSize = 0xC0;
+// What file_open_read_all leaves in it: found (u8); the text as UTF-16, from
+// its first character (past a BOM) to its end; the get area's three
+// indirections (the std::wstreambuf's: first, next, i32 count), each set to
+// the text.
+inline constexpr std::uint32_t kStreamBufFound = 0x80;
+inline constexpr std::uint32_t kStreamBufStart = 0x68;  // the text too (a BOM skipped)
+inline constexpr std::uint32_t kStreamBufText = 0x70;
+inline constexpr std::uint32_t kStreamBufEnd = 0x78;
+inline constexpr std::uint32_t kStreamBufGetFirst = 0x18;  // wchar_t** -> begin
+inline constexpr std::uint32_t kStreamBufGetNext = 0x38;   // wchar_t** -> text
+inline constexpr std::uint32_t kStreamBufGetCount = 0x50;  // i32* -> characters from next
+
+// ---- Our own controls (ui.md "Our own controls") ---------------------------
+
+// Function entries: the pattern is the function's first bytes.
+// UI::Controls::create_control_by_type_name(parser, ControlManager*,
+// const std::wstring* type) -> Control* (null for a type not registered).
+inline constexpr std::string_view kCreateControlByTypeNameAob =
+    "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 81 EC 80 00 00 00 49 8B D8";
+// UI::Controls::Control::load_ui_file(control*, const std::wstring* path):
+// throws on an error, the control's children all removed.
+inline constexpr std::string_view kLoadUiFileAob =
+    "48 89 5C 24 08 48 89 7C 24 10 55 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 50 02 00 00 48 8B D9";
+// UI::Controls::Control::find_child_by_path(children holder*, wstring_view*
+// dotted path) -> Control* or null.
+inline constexpr std::string_view kFindChildByPathAob =
+    "48 89 6C 24 18 48 89 74 24 20 41 56 48 83 EC 30 48 8B 41 10";
+// UI::Controls::Control::insert_child(children holder*, index, child*).
+inline constexpr std::string_view kInsertChildAob = "4C 89 44 24 18 53 55 56 48 83 EC 20";
+// UI::Controls::Control::remove_child_at(children holder*, index) -> child*.
+inline constexpr std::string_view kRemoveChildAtAob =
+    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F9 48 8D 34 D5 ?? ?? ?? ??";
+// UI::Controls::destroy_control(control*): an owned control's destructor
+// and memory.
+inline constexpr std::string_view kDestroyControlAob = "40 56 48 83 EC 20 F6 81 68 01 00 00 01";
+// UI::Controls::Control::set_visible(control*, bool).
+inline constexpr std::string_view kSetVisibleAob =
+    "40 53 48 83 EC 40 48 8B D9 8B 89 68 01 00 00 8B C1 C1 E8 0B";
+// wstring_assign(std::wstring*, const wchar_t*, size_t): the game's
+// allocator, for a string the game takes over (and frees).
+inline constexpr std::string_view kWstringAssignAob =
+    "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 41 56 48 83 EC 20 48 BD FE FF FF FF FF FF FF 7F";
+// The event signals (ui.md "Events"), each signature's getter
+// (event member*, out shared_ptr{signal*, control block*}, bool create), by
+// a call (E8 rel32 at the offset given; kCallDisp, kCallLen):
+// maybe_event_get_signal_a, in BasicButton's click (vslot 130);
+inline constexpr std::string_view kEventSignalASiteAob =
+    "74 ?? 48 81 C1 D1 02 00 00 45 33 C0 48 8D 54 24 20 E8 ?? ?? ?? ??";
+inline constexpr std::uint32_t kEventSignalASiteCall = 17;
+// maybe_event_get_signal_b, in Label's text change (vslot 133);
+inline constexpr std::string_view kEventSignalBSiteAob =
+    "48 8D 8E D0 02 00 00 45 33 C0 48 8D 54 24 20 E8 ?? ?? ?? ??";
+inline constexpr std::uint32_t kEventSignalBSiteCall = 15;
+// maybe_event_signal_grow(signal*), in app_init_game.
+inline constexpr std::string_view kEventSignalGrowSiteAob =
+    "48 2B D9 48 8D 8F 68 01 00 00 E8 ?? ?? ?? ??";
+inline constexpr std::uint32_t kEventSignalGrowSiteCall = 10;
+// A signal: its entries (each {vtable, ...}: vslot 0 destroy(entry, flags),
+// 1 size, 3 invoke(entry, arg); a null vtable ends them), inline at
+// kSignalInline (kSignalInlineBytes) until grown, then on the heap with the
+// capacity at kSignalInline.
+inline constexpr std::uint32_t kSignalEntries = 0x08;
+inline constexpr std::uint32_t kSignalInline = 0x10;
+inline constexpr std::uint32_t kSignalInlineBytes = 104;
+
+// A control's ControlManager (UiControl.control_manager); its children holder.
+inline constexpr std::uint32_t kUiControlManager = 0x90;
+inline constexpr std::uint32_t kUiChildrenHolder = 0x08;
+// The in-game UI root's HUD container ("HUD"; HUD.ui), and its OnUpdate
+// (UserInterface_MouseAndKeyboard vslot 44: this, ?, float dt), the UI
+// update of every frame.
+inline constexpr std::uint32_t kUiRootHud = 0x3B8;
+inline constexpr std::uint32_t kUiRootOnUpdateSlot = 44;
+// BasicButton's click (signal a, the button the argument); a Button's text
+// is its Label child.
+inline constexpr std::uint32_t kButtonClicked = 0x2D0;
+inline constexpr std::uint32_t kButtonLabel = 0x508;
+// CheckBox: checked (u8), its change (signal a, the checkbox the argument),
+// set_checked(this, bool, notify) as vslot 131.
+inline constexpr std::uint32_t kCheckBoxChecked = 0x612;
+inline constexpr std::uint32_t kCheckBoxChanged = 0x528;
+inline constexpr std::uint32_t kCheckBoxSetCheckedSlot = 131;
+// Label (and TextBox): its text interface (vslot 2 set_text(iface,
+// std::wstring&&): moves from the string and frees it), the text
+// (std::wstring), its change (signal b, the control the argument).
+inline constexpr std::uint32_t kLabelTextIface = 0x2C8;
+inline constexpr std::uint32_t kTextIfaceSetSlot = 2;
+inline constexpr std::uint32_t kLabelText = 0x358;
+inline constexpr std::uint32_t kLabelTextChanged = 0x2D0;
+// The item interface of the combo boxes (ComboBox, FourComboBox), control
+// vslot 1 (null for a control without items): slot 11 add_item(iface,
+// std::wstring* text, std::any* data, bool enabled, int) -> index (text and
+// data moved from: the game's allocator), slot 12 clear_items(iface), slot 16
+// get_selected(iface, std::optional<size_t>* out). The user's pick (signal a,
+// the combo box the argument): an event of each class's.
+inline constexpr std::uint32_t kItemIfaceSlot = 1;
+inline constexpr std::uint32_t kItemsAddSlot = 11;
+inline constexpr std::uint32_t kItemsClearSlot = 12;
+inline constexpr std::uint32_t kItemsSelectedSlot = 16;
+inline constexpr std::uint32_t kFourComboBoxPicked = 0x3F8;
+inline constexpr std::uint32_t kComboBoxPicked = 0x528;
+// Control vslot 23 set_size(this, float width, float height).
+inline constexpr std::uint32_t kSetSizeSlot = 23;
+// The generic slider (no .ui type: made in code), ui_create_child_slider(
+// parent+8) -> the slider, its parent's last child (range 0..100). Its
+// interface: slot 2 set_value(iface, int, bool notify, bool force), slot 6
+// set_range(iface, int min, int max); the value (i32); its change (signal a,
+// the slider the argument).
+inline constexpr std::string_view kCreateChildSliderAob =
+    "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 E8 ?? ?? ?? ?? 90 48 8B 17 48 8B 9A 90 00 00 00 BA C8 03 "
+    "00 00 48 8B 08 E8 ?? ?? ?? ?? 4C 8B 00 48 8B C8 41 FF 50 08 45 33 C0";
+inline constexpr std::uint32_t kSliderIface = 0x2C8;
+inline constexpr std::uint32_t kSliderIfaceSetValueSlot = 2;
+inline constexpr std::uint32_t kSliderIfaceSetRangeSlot = 6;
+inline constexpr std::uint32_t kSliderValue = 0x36C;
+inline constexpr std::uint32_t kSliderChanged = 0x2D0;
+// ProgressBar: the fraction drawn (f32, 0..1), its colour (ARGB; 0 at first:
+// nothing drawn), update_fill as vslot 65 (after either changes).
+inline constexpr std::uint32_t kProgressFraction = 0x2C8;
+inline constexpr std::uint32_t kProgressColour = 0x2CC;
+inline constexpr std::uint32_t kProgressUpdateSlot = 65;
+// TabContainer::add_tab_simple(this, std::wstring* title (moved from: the
+// game's allocator), u32 colour (0: the default), unused, ResourceHandle*
+// icon ({vtable, resource}, may be empty), bool alt_style) -> index. Its
+// tab interface: slot 2 get_page(iface, index) -> the page (a control),
+// slot 18 get_selected_tab(iface, std::optional<size_t>* out).
+inline constexpr std::string_view kAddTabAob =
+    "48 8B C4 48 89 58 08 48 89 70 18 48 89 50 10 55 57 41 56 48 8D 6C 24 80";
+inline constexpr std::uint32_t kTabIface = 0x2C8;
+inline constexpr std::uint32_t kTabGetPageSlot = 2;
+inline constexpr std::uint32_t kTabGetSelectedSlot = 18;
+// CollapsableFrame::set_collapsed(this, bool); collapsed (u8).
+inline constexpr std::string_view kSetCollapsedAob =
+    "48 89 5C 24 08 57 48 83 EC 30 48 8B D9 38 91 CA 02 00 00";
+inline constexpr std::uint32_t kCollapsed = 0x2CA;
+
 // ---- Rendering (rendering.md) ----------------------------------------------
 
 // Function entries: the pattern is the function's first bytes.
@@ -616,6 +767,7 @@ inline constexpr std::uint32_t kVtStatsComponent = 0x3abd9a8;  // Game::Componen
 inline constexpr std::uint32_t kVtStatContainer = 0x3b49e48;  // maybe_StatContainer::vftable
 inline constexpr std::uint32_t kVtStatOverlay = 0x3b49620;  // maybe_StatOverlay::vftable
 inline constexpr std::uint32_t kVtMapView = 0x393c4c0;  // UI::Controls::InGame::MapView::vftable
+inline constexpr std::uint32_t kVtUserInterface = 0x3661520;  // UI::Controls::InGame::UserInterface_MouseAndKeyboard::vftable
 // clang-format on
 
 }  // namespace poe2::game::off

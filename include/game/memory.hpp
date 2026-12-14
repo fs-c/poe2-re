@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace poe2::game {
@@ -28,6 +29,10 @@ template <typename T>
 
 // A pointer at `address`: 0 when it cannot be read, or is null.
 [[nodiscard]] std::uintptr_t read_ptr(std::uintptr_t address);
+
+// UTF-16 to UTF-8 and back (the game's strings are UTF-16).
+[[nodiscard]] std::string utf8(std::wstring_view w);
+[[nodiscard]] std::wstring utf16(std::string_view s);
 
 // An MSVC std::wstring at `address` (16 bytes inline while its capacity is
 // under 8, else a pointer; size at +0x10, capacity at +0x18), as UTF-8.

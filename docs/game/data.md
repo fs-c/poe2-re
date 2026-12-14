@@ -93,7 +93,8 @@ the same way and asks the **file storage** singleton (`file_storage_instance` /
   still referenced.
 - Bundle blocks are Oodle-compressed: `OodleLZ_Decompress` (statically linked Oodle 2).
 
-The overlay does not need this: it reads tables already loaded in memory.
+The overlay reads tables already loaded in memory; it hooks `file_open_read_all` only to
+serve its own .ui files (ui.md "Our own controls").
 
 ## Stats
 
