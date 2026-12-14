@@ -3,13 +3,15 @@
 // What is dangerous near the player (docs/game/monsters.md), drawn the same
 // way wherever it is shown: on the game's large map (game/game_map.hpp) and
 // in the world itself (game/world_view.hpp). Each shape is laid on the
-// ground in world units, every point at the terrain's height there, then
+// ground in world units, every point at the terrain's height there (a
+// monster's reach: flat, at the terrain's height under the monster), then
 // projected by the Surface it is drawn on:
 //
 // - hostile ground effects: a circle or a ring of their kind's colour,
 //   fading out over their last second;
 // - hostile monsters' reach (off by default): a faint ring of their
-//   variety's maximum attack distance plus their size;
+//   variety's maximum attack distance plus their size, flat at their height
+//   (laid on the terrain, a ring that wide would jump at every ledge);
 // - hostile monsters' attacks under way: a melee swing's first damage
 //   pattern (cone, rectangle, circle or sector) from the monster towards its
 //   aim, and a delayed geometry hit's shape (circle, cone, rectangle) where
@@ -83,9 +85,11 @@ class Surface {
     // A world point at height `h` (positive up); none when it does not show
     // (behind the camera).
     [[nodiscard]] virtual std::optional<Pt> project(float wx, float wy, float h) const = 0;
+    // The terrain's height at a world point.
+    [[nodiscard]] float ground_height(float wx, float wy) const { return terrain_.height(wx, wy); }
     // A world point on the ground, at the terrain's height there.
     [[nodiscard]] std::optional<Pt> ground(float wx, float wy) const {
-        return project(wx, wy, terrain_.height(wx, wy));
+        return project(wx, wy, ground_height(wx, wy));
     }
     // Within `margin` pixels of the view.
     [[nodiscard]] bool near_view(Pt p, float margin) const {

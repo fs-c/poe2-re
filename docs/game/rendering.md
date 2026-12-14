@@ -209,7 +209,9 @@ What the overlay does with the above, each **confirmed live [0x6b1d2c23]**:
     their width (`Positioned.object_size`) from where each is to where it
     will be in a second, flying on as it moves now, fading out ahead;
   - the monsters' reach (off by default): a faint ring of their variety's
-    maximum attack distance plus their size.
+    maximum attack distance plus their size, flat at the terrain's height
+    under the monster (each point at the terrain's height there, a ring
+    that wide zig-zagged across the screen at every ledge).
   Not validated on screen yet: the melee patterns' size and orientation
   (their width, length and angle read as world units and radians, laid out
   without their offsets and rotation).

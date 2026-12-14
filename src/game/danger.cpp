@@ -50,20 +50,24 @@ struct W {
 };
 using Poly = std::vector<W>;
 
-// A convex polygon on the ground, projected and filled; nothing when a point
+// A convex polygon, projected and filled: each point on the ground at the
+// terrain's height there, or all at `flat` when given; nothing when a point
 // of it does not show.
 void lay(UiPen& pen, const Surface& s, const Poly& poly, std::uint32_t fill, float rim,
-         std::uint32_t edge) {
+         std::uint32_t edge, std::optional<float> flat = std::nullopt) {
     std::array<Pt, 32> pts{};
     if (poly.size() < 3 || poly.size() > pts.size()) {
         return;
     }
-    const auto first = s.ground(poly[0].x, poly[0].y);
+    const auto at = [&](const W& w) {
+        return flat ? s.project(w.x, w.y, *flat) : s.ground(w.x, w.y);
+    };
+    const auto first = at(poly[0]);
     if (!first) {
         return;
     }
     for (std::size_t i = 0; i < poly.size(); ++i) {
-        const auto p = s.ground(poly[i].x, poly[i].y);
+        const auto p = at(poly[i]);
         if (!p) {
             return;
         }
@@ -287,7 +291,8 @@ void draw_danger_under(UiPen& pen, const Surface& s, const Danger& danger,
     if (options.reach.load()) {
         for (const Reach& r : danger.reaches) {
             if (in_view(s, r.x, r.y)) {
-                lay(pen, s, circle(r.x, r.y, r.radius), 0, 1.0f * s.scale(), kReach);
+                lay(pen, s, circle(r.x, r.y, r.radius), 0, 1.0f * s.scale(), kReach,
+                    s.ground_height(r.x, r.y));
             }
         }
     }
