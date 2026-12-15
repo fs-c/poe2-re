@@ -59,6 +59,13 @@ them gone, monsters for a minute. The danger near the player (monsters'
 attacks under way, hostile ground effects, monsters' reach; the panel's
 "danger" tab) shows on the large map and on the ground in the world
 itself, under the game's UI (`src/game/danger.cpp`, `src/game/world_view.cpp`).
+The panel's "guard" tab (`src/game/guard.cpp`, off until turned on, saved in
+the ini) uses a life or mana flask when that pool falls to its threshold
+(again at most every few seconds while it stays there), and pauses the game
+(its Esc menu, as Esc opens it) once when life and energy shield fall to
+theirs; each act is logged as a `guard` event. It calls the functions the
+game's own flask keys and Esc call, on the game's window thread
+(docs/game/character.md "Using a flask", docs/game/ui.md "Escape menu").
 Ctrl+wheel zooms the map drawn last (the
 large one when open), out past the game's own zoom. What it shows is read
 on the Present thread (`src/game/scene.cpp`), which also logs an `area`

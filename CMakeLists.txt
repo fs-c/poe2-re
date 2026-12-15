@@ -82,6 +82,7 @@ add_library(poe2-inproc SHARED
     src/game/game_map.cpp
     src/game/damage.cpp
     src/game/danger.cpp
+    src/game/guard.cpp
     src/game/world_view.cpp
     src/game/ui_pen.cpp
     src/game/game_files.cpp

@@ -2,6 +2,7 @@
 
 #include "build_id.hpp"
 #include "game/danger.hpp"
+#include "game/guard.hpp"
 #include "game/image.hpp"
 #include "host/overlay.hpp"
 #include "host/parts.hpp"
@@ -13,11 +14,13 @@
 
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace poe2::ui {
 namespace {
@@ -112,39 +115,143 @@ void danger_tab() {
     toggle("in the world", options.in_world, "on the ground where it is, under the game's UI");
 }
 
-// The danger's options in the ini, as [poe2-re][danger] with key=0/1 lines.
-using Option = std::pair<std::string_view, std::atomic<bool> game::DangerOptions::*>;
-constexpr std::array<Option, 6> kOptions = {{
-    {"attacks", &game::DangerOptions::attacks},
-    {"grounds", &game::DangerOptions::grounds},
-    {"reach", &game::DangerOptions::reach},
-    {"projectiles", &game::DangerOptions::projectiles},
-    {"on_map", &game::DangerOptions::on_map},
-    {"in_world", &game::DangerOptions::in_world},
-}};
+// What the guard does (game/guard.hpp), and how it stands.
+void guard_tab(const game::Scene& scene) {
+    auto& o = game::guard_options();
+    if (const auto& why = game::guard_unavailable(); !why.empty()) {
+        ImGui::TextWrapped("unavailable: %s", why.c_str());
+        return;
+    }
+    // A checkbox and its threshold (percent of the pool).
+    const auto rule = [](const char* label, std::atomic<bool>& on, std::atomic<float>& at,
+                         const char* tip) {
+        ImGui::PushID(label);
+        bool v = on.load();
+        if (ImGui::Checkbox(label, &v)) {
+            on.store(v);
+            ImGui::MarkIniSettingsDirty();
+        }
+        ImGui::SetItemTooltip("%s", tip);
+        ImGui::SameLine(200);
+        ImGui::SetNextItemWidth(-1);
+        float pct = at.load() * 100.0f;
+        if (ImGui::SliderFloat("##at", &pct, 5.0f, 95.0f, "at %.0f%%")) {
+            at.store(pct / 100.0f);
+            ImGui::MarkIniSettingsDirty();
+        }
+        ImGui::PopID();
+    };
+    ImGui::SeparatorText("flasks");
+    rule("life flask", o.life_flask, o.life_flask_at,
+         "the first life flask with charges, when life (unreserved) falls to this");
+    rule("mana flask", o.mana_flask, o.mana_flask_at,
+         "the first mana flask with charges, when mana (unreserved) falls to this");
+    float every = o.flask_every_s.load();
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::SliderFloat("##every", &every, 0.5f, 10.0f, "again at most every %.1f s")) {
+        o.flask_every_s.store(every);
+        ImGui::MarkIniSettingsDirty();
+    }
+    ImGui::SetItemTooltip("while the pool stays at or below its threshold");
+    ImGui::SeparatorText("pause");
+    rule("pause", o.pause, o.pause_at,
+         "opens the Esc menu (the game pauses) once when life + energy shield fall\n"
+         "to this; not again until they have been above it");
+    ImGui::SeparatorText("now");
+    if (scene.ok) {
+        const auto pool = [](const char* name, const game::Pool& p) {
+            ImGui::Text("%-6s %6d / %-6d %3.0f%%", name, p.current, p.max, p.fraction() * 100.0f);
+        };
+        pool("life", scene.life);
+        pool("mana", scene.mana);
+        pool("es", scene.es);
+        if (scene.paused) {
+            ImGui::TextDisabled("paused");
+        }
+    } else {
+        ImGui::TextDisabled("%s", scene.why.c_str());
+    }
+    if (const std::string note = game::guard_note(); !note.empty()) {
+        ImGui::TextWrapped("last: %s", note.c_str());
+    }
+}
 
-void install_danger_settings() {
+// The options in the ini, as [poe2-re][<section>] with key=value lines: the
+// danger's (0/1) and the guard's (0/1, fractions, seconds).
+struct Setting {
+    std::string_view section;
+    std::string_view key;
+    std::atomic<bool>* flag = nullptr;
+    std::atomic<float>* number = nullptr;
+};
+
+const std::vector<Setting>& settings() {
+    static const std::vector<Setting> all = [] {
+        auto& d = game::danger_options();
+        auto& g = game::guard_options();
+        return std::vector<Setting>{
+            {"danger", "attacks", &d.attacks},
+            {"danger", "grounds", &d.grounds},
+            {"danger", "reach", &d.reach},
+            {"danger", "projectiles", &d.projectiles},
+            {"danger", "on_map", &d.on_map},
+            {"danger", "in_world", &d.in_world},
+            {"guard", "life_flask", &g.life_flask},
+            {"guard", "life_flask_at", nullptr, &g.life_flask_at},
+            {"guard", "mana_flask", &g.mana_flask},
+            {"guard", "mana_flask_at", nullptr, &g.mana_flask_at},
+            {"guard", "flask_every_s", nullptr, &g.flask_every_s},
+            {"guard", "pause", &g.pause},
+            {"guard", "pause_at", nullptr, &g.pause_at},
+        };
+    }();
+    return all;
+}
+
+void install_option_settings() {
     ImGuiSettingsHandler h;
     h.TypeName = "poe2-re";
     h.TypeHash = ImHashStr("poe2-re");
+    // The entry is the section's name, one of settings()' (static).
     h.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char* name) -> void* {
-        return std::string_view(name) == "danger" ? &game::danger_options() : nullptr;
+        for (const auto& s : settings()) {
+            if (s.section == name) {
+                return const_cast<char*>(s.section.data());
+            }
+        }
+        return nullptr;
     };
     h.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
-        auto* options = static_cast<game::DangerOptions*>(entry);
+        const std::string_view section(static_cast<const char*>(entry));
         const std::string_view l(line);
-        for (const auto& [key, option] : kOptions) {
-            if (l.size() > key.size() && l.starts_with(key) && l[key.size()] == '=') {
-                (options->*option).store(l.substr(key.size() + 1) != "0");
+        for (const auto& s : settings()) {
+            if (s.section != section || l.size() <= s.key.size() || !l.starts_with(s.key) ||
+                l[s.key.size()] != '=') {
+                continue;
+            }
+            const std::string value(l.substr(s.key.size() + 1));
+            if (s.flag != nullptr) {
+                s.flag->store(value != "0");
+            } else {
+                s.number->store(std::strtof(value.c_str(), nullptr));
             }
         }
     };
     h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-        const auto& options = game::danger_options();
-        out->appendf("[%s][danger]\n", handler->TypeName);
-        for (const auto& [key, option] : kOptions) {
-            out->appendf("%.*s=%d\n", static_cast<int>(key.size()), key.data(),
-                         (options.*option).load() ? 1 : 0);
+        std::string_view section;
+        for (const auto& s : settings()) {
+            if (s.section != section) {
+                out->appendf("%s[%s][%.*s]\n", section.empty() ? "" : "\n", handler->TypeName,
+                             static_cast<int>(s.section.size()), s.section.data());
+                section = s.section;
+            }
+            if (s.flag != nullptr) {
+                out->appendf("%.*s=%d\n", static_cast<int>(s.key.size()), s.key.data(),
+                             s.flag->load() ? 1 : 0);
+            } else {
+                out->appendf("%.*s=%g\n", static_cast<int>(s.key.size()), s.key.data(),
+                             static_cast<double>(s.number->load()));
+            }
         }
         out->append("\n");
     };
@@ -167,6 +274,10 @@ void draw_panel(const game::Scene& scene) {
             danger_tab();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("guard")) {
+            guard_tab(scene);
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
     ImGui::Spacing();
@@ -180,7 +291,7 @@ void draw_panel(const game::Scene& scene) {
 
 void install_settings() {
     static const std::string path = ini_path();
-    install_danger_settings();
+    install_option_settings();
     ImGui::GetIO().IniFilename = path.empty() ? nullptr : path.c_str();
     auto e = poe2::overlay::host_event("settings", !path.empty());
     e.add("path", path);

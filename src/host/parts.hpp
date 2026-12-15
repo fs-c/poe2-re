@@ -8,7 +8,8 @@
 //   present.cpp     the Present and ResizeBuffers hooks: the ImGui frame
 //   dx11.cpp        drawing it with D3D11
 //   dx12.cpp        drawing it with D3D12 (the game's command queue found)
-//   input.cpp       the game window's subclass: input to ImGui, Ctrl+wheel to the game's map
+//   input.cpp       the game window's subclass: input to ImGui, Ctrl+wheel to the game's map,
+//                   the guard's acts (game/guard.hpp) on the window thread
 //   render_hooks.cpp   the hooks on the game's render tasks: the game map's
 //                      (game/game_map.hpp), the world view's (game/world_view.hpp)
 //   ui_hooks.cpp    the hooks for the overlay's panel of the game's controls
@@ -21,6 +22,7 @@
 // UI root's update, the controls' events).
 
 #include "base/event_log.hpp"
+#include "game/guard.hpp"
 #include "host/crash.hpp"
 
 #define WIN32_LEAN_AND_MEAN
@@ -198,5 +200,9 @@ bool input_subclass(HWND hwnd);
 // The window's own procedure back. False when another went in after ours:
 // ours stays in its chain, so the DLL must stay.
 bool input_unsubclass();
+// From any thread: `request` done on the window thread (game/guard.hpp
+// perform), as the window procedure takes the message in. Dropped (logged)
+// without a window, and after a fault in one.
+void post_act(const poe2::game::ActRequest& request);
 
 }  // namespace poe2::overlay

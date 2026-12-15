@@ -5,6 +5,7 @@
 #include "base/event_log.hpp"
 #include "game/danger.hpp"
 #include "game/game_map.hpp"
+#include "game/guard.hpp"
 #include "host/overlay.hpp"
 
 #include <d3d12.h>
@@ -208,6 +209,11 @@ void draw_frame(IDXGISwapChain* swap) {
     const poe2::game::Scene& scene = reader.update();
     poe2::game::publish_map_marks(scene);
     poe2::game::publish_danger(scene);
+    // Flasks and the pause: decided here, done on the window thread.
+    static poe2::game::Guard guard;
+    for (const auto& act : guard.update(scene)) {
+        post_act(act);
+    }
     poe2::ui::draw(scene);
     ImGui::Render();
     // The overlay's frame ran on the game's swapchain (drawn, unless it

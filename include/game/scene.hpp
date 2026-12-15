@@ -128,6 +128,16 @@ struct Projectile {
     float radius = 0.0f;  // grid: Positioned's object size
 };
 
+// One of the player's pools (docs/game/character.md "Life"): its current
+// value out of its max less what is reserved (VitalPool::get_unreserved_max).
+struct Pool {
+    int current = 0;
+    int max = 0;  // unreserved
+    [[nodiscard]] float fraction() const {
+        return max > 0 ? static_cast<float>(current) / static_cast<float>(max) : 0.0f;
+    }
+};
+
 struct Scene {
     // Readable and in an area: everything below holds.
     bool ok = false;
@@ -139,6 +149,12 @@ struct Scene {
 
     float player_x = 0.0f;  // grid (world / (250/23))
     float player_y = 0.0f;
+
+    // Read every frame.
+    Pool life;
+    Pool mana;
+    Pool es;
+    bool paused = false;  // the world's tick stands still (ClientGameWorld.paused: the Esc menu)
 
     // Read a few times a second: those the game holds now and those
     // remembered.
@@ -168,7 +184,7 @@ class Reader {
     void read_ground(std::uintptr_t entity, std::uintptr_t ground, int player_team, double now);
     // What reading a monster's attack found: drawn, nothing to draw (no
     // attack, or past its hit), or why an attack under way is not drawn.
-    enum class AttackRead : std::uint8_t { Drawn, Idle, Past, NoAnimation, NoContact };
+    enum class AttackRead : std::uint8_t { Drawn, Idle, Past, NoAnimation, NoContact, NoSwing };
     void read_attacks();
     // The hostile projectiles in the active entity map, and how each moved
     // since the game last moved it.

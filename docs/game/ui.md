@@ -137,6 +137,19 @@ reference space; PoE 2 has one per preset and a mode per control.
   `UiRoot.floating_pause_screen` (**confirmed live [0x6b1d2c23]**: opening
   Esc in town shows it; its visible flag follows the menu); the root's ctor
   makes it (`maybe_..::create_floating_pause_screen`) under the HUD container.
+  Opening it (confirmed: decompiled [0x6b1e2cdf]): Esc goes to the UI root
+  (`maybe_UserInterface_MouseAndKeyboard::handle_escape`), which closes the
+  topmost open panel, or with none open calls
+  `States::InGameState::open_escape_menu`. That one does nothing unless the
+  InGameState is the top state (`TheGame::is_top`); it shows the floating
+  menu where the root has one
+  (`maybe_UserInterface_MouseAndKeyboard::show_floating_pause_screen`) and
+  otherwise pushes the EscapeState over the InGameState
+  (`TheGame::push_overlay_state`), whose `Activated` plays the "game paused"
+  sound and builds the PauseScreen. The overlay's pause calls
+  `open_escape_menu` on the window thread (`src/game/guard.cpp`); whether
+  that pauses the world (`ClientGameWorld.paused`) as Esc does is to be
+  confirmed live.
 - **Chat**: `UI::Controls::InGame::ChatBox`, made and appended to a
   control's children by `ui_create_chat_box`; ChatBoxMessageList,
   ChatInputBox and ChatBox_Console exist too (RTTI).

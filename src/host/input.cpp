@@ -22,6 +22,12 @@ namespace {
 // The subclassed window and its own procedure.
 HWND g_window = nullptr;
 WNDPROC orig_wndproc = nullptr;
+
+// A guard act for the window thread (post_act): wparam the Act, lparam the
+// pool's fraction (float bits).
+constexpr UINT kActMsg = WM_APP + 0x72;
+// Set after a fault in an act: no more are done.
+std::atomic<bool> g_acts_off{false};
 // A mouse button went down over the overlay and is not up yet.
 std::atomic<bool> g_ui_mouse{false};
 
@@ -144,10 +150,48 @@ ImGuiTake take_to_imgui(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, bool 
     return t;
 }
 
+int seh_perform(const poe2::game::ActRequest* request, DWORD* code) {
+    __try {
+        poe2::game::perform(*request);
+        return 1;
+    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// The game's functions, on this thread as the game calls them; a fault in
+// them turns the acts off.
+void perform_act(WPARAM wparam, LPARAM lparam) {
+    if (g_acts_off.load()) {
+        return;
+    }
+    poe2::game::ActRequest request;
+    request.act = static_cast<poe2::game::Act>(wparam);
+    const auto bits = static_cast<std::uint32_t>(lparam);
+    std::memcpy(&request.at, &bits, sizeof(bits));
+    DWORD code = 0;
+    int ok = 0;
+    {
+        GameCallScope game;
+        ok = seh_perform(&request, &code);
+    }
+    if (ok == 0) {
+        g_acts_off.store(true);
+        auto e = events().event("guard");
+        e.add("what", poe2::game::act_name(request.act)).add("ok", false);
+        e.add("why", "fault: acts off until the overlay is loaded again").hex("code", code);
+        events().write(std::move(e));
+    }
+}
+
 LRESULT CALLBACK overlay_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     HookScope in_hook;
     if (g_unloading.load()) {
-        return pass_on(hwnd, msg, wparam, lparam);
+        return msg == kActMsg ? 0 : pass_on(hwnd, msg, wparam, lparam);
+    }
+    if (msg == kActMsg) {
+        perform_act(wparam, lparam);
+        return 0;
     }
     if (sent_from_another_thread()) {
         return pass_on(hwnd, msg, wparam, lparam);
@@ -196,6 +240,20 @@ bool input_subclass(HWND hwnd) {
     e.add("prev", code_name(reinterpret_cast<const void*>(orig_wndproc)));
     events().write(std::move(e));
     return true;
+}
+
+void post_act(const poe2::game::ActRequest& request) {
+    const HWND hwnd = g_hwnd.load();
+    if (hwnd == nullptr || g_acts_off.load()) {
+        auto e = events().event("guard");
+        e.add("what", poe2::game::act_name(request.act)).add("ok", false);
+        e.add("why", hwnd == nullptr ? "no window" : "acts off after a fault");
+        events().write(std::move(e));
+        return;
+    }
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &request.at, sizeof(bits));
+    PostMessageW(hwnd, kActMsg, static_cast<WPARAM>(request.act), static_cast<LPARAM>(bits));
 }
 
 bool input_unsubclass() {

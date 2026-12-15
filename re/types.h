@@ -1704,12 +1704,14 @@ typedef struct GeometryAttackAction GeometryAttackAction;
 typedef struct GeometryTargetData GeometryTargetData;
 typedef struct GroundEffect GroundEffect;
 typedef struct GroundEffectGrowth GroundEffectGrowth;
+typedef struct MeleeAttackAction MeleeAttackAction;
 typedef struct MeleePatternEntry MeleePatternEntry;
 typedef struct Monster Monster;
 typedef struct MonsterDescriptor MonsterDescriptor;
 typedef struct ObjectMagicPropertiesMod ObjectMagicPropertiesMod;
 typedef struct SkillCooldownUse SkillCooldownUse;
 typedef struct StartActionPacket StartActionPacket;
+typedef struct SwingInfo SwingInfo;
 
 // Actions::Action, the base of every action class (Actions::Action::vftable,
 // 245 slots; constructor Actions::Action::Action). The derived classes' own
@@ -1910,6 +1912,32 @@ struct DamagePattern {
     float local_offset[2];            // 0xBC world units (the code multiplies by 0.092, world -> grid)
     float offset[2];                  // 0xC4
     float rotation;                   // 0xCC radians
+};
+
+// Where a melee swing hits from and towards (Actions::MeleeAttackAction's
+// SwingInfo, by its RTTI lambdas), 0x60 bytes behind a make_shared
+// (maybe_Actions::MeleeAttackAction::make_swing_info). confirmed: code
+struct SwingInfo {
+    void *performer;                  // 0x00 GameObjectWeakPtr
+    uint8_t _08[8];
+    IVec2 origin;                     // 0x10 grid: the performer's as the action started (Actions::MeleeAttackAction::init_swing), again as a pattern that defers its prediction starts (Actions::MeleeAttackAction::start_damage_pattern); the hits (Actions::MeleeAttackAction::PushSwingConeInternal, ...) lay the pattern from it
+    IVec2 direction;                  // 0x18 grid: set with origin, Action.target_grid - origin (scaled to the reach), or the performer's facing; the hits lay the pattern along it
+    uint8_t _20;                      // 0x20 constructor: 0
+    uint8_t _21[7];
+    void *targets_begin;              // 0x28 vector<SwingTargets> (32 bytes each), indexed by DamagePattern.damage_statset_index; Actions::MeleeAttackAction::PredictDamage appends
+    void *targets_end;                // 0x30
+    void *targets_cap;                // 0x38
+    IVec2 predicted_origin;           // 0x40 maybe_Actions::MeleeAttackAction::predict_swing_cone_sectors predicts from here instead of origin when it is not 0, 0 (the hits do not read it)
+    uint8_t _48[0x60 - 0x48];
+};
+
+// Actions::MeleeAttackAction (Actions::MeleeAttackAction::MeleeAttackAction,
+// the base of Melee, GenericMelee and the player's strikes). confirmed: code
+struct MeleeAttackAction {
+    struct Action base;               // 0x000
+    uint8_t _4f8[8];
+    struct SwingInfo *swing;          // 0x500 shared_ptr, made by Actions::MeleeAttackAction::OnStartAction (maybe_Actions::MeleeAttackAction::make_swing_info) when null
+    void *swing_ctrl;                 // 0x508
 };
 
 // Where a geometry hit lands (maybe_Actions::GeometryAttackBase::GetTargetData),

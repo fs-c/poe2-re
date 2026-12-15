@@ -109,8 +109,22 @@ An item is an entity (GameObject) with item components.
 - **Flasks and charms**: `maybe_Sessions::ClientInstanceSession::flask_has_charges`
   is how the client decides one can be used: it has no Charges component, or
   `Charges.current` is at least `maybe_Charges::get_per_use` (the template's
-  per-use plus LocalStats). `Flask.row` is the Flasks.dat row; its kind (2 or
-  3) changes which stat scales the charges used (guess: 3 is charms).
+  per-use plus LocalStats). `Flask.row` is the Flasks.dat row; its kind (1,
+  2 or 3) changes which stat scales the charges used; code that takes only
+  charms tests for 3 (confirmed: decompiled), so guess: 1 life, 2 mana.
+- **Using a flask** (confirmed: decompiled [0x6b1e2cdf]): the flask
+  inventory is the InventorySet's slot 11 (`InventorySet.slot_ids_begin`).
+  `Sessions::ClientInstanceSession::send_use_flask` sends packet 0x97 with
+  the slot (nothing while the player is dead); the flask bar's click
+  handlers call it. The game's "use life/mana flask" input action
+  (`maybe_InGameInputManager::handle_input_action`) picks the slot with
+  `Sessions::ClientInstanceSession::find_flask_of_class` (the first flask
+  of an item class with charges for a use; `item_get_class_id`: LifeFlask
+  1, ManaFlask 2, from the game's own table of item class names) and uses
+  it with `Sessions::ClientInstanceSession::use_flask_slot` (the packet,
+  then the item's use sound), and shows a message when none can be used.
+  The overlay's flasks call those two on the window thread
+  (`src/game/guard.cpp`).
 - **Inventories component** (`Game::Components::Inventories::create`): not the
   player's bag. `Game::Components::Inventories::OnWeaponThrown` records a
   thrown weapon (inventory ids 2, 3, 14, 15, 79, 80) with its visual item, so

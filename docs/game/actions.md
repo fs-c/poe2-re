@@ -87,6 +87,8 @@ guesses from their callers:
   entity id.
 - 0x1BE `maybe_Sessions::ClientInstanceSession::send_stop_action`: no
   payload; held skills released.
+- 0x97 `Sessions::ClientInstanceSession::send_use_flask`: the flask
+  inventory's slot (confirmed: decompiled; character.md "Using a flask").
 
 Thread: these run on the game's main/input thread. Calling from another
 thread would at least have to respect the Tcpstream's SRW lock
