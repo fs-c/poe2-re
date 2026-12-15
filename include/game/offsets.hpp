@@ -79,6 +79,35 @@ inline constexpr std::uint32_t kInstanceSessionPlayer = 0x188;  // Player compon
 inline constexpr std::uint32_t kInstanceSessionActor = 0x198;   // Actor component
 inline constexpr std::uint32_t kInstanceSessionInventories = 0x1B8;  // InventorySet, embedded
 
+// ---- Flasks and the Esc menu, as the game's own input does them
+// (character.md "Flasks", ui.md "Escape menu"); function entries, each
+// called on the window thread.
+// Sessions::ClientInstanceSession::find_flask_of_class(FlaskSlotFound* out,
+// session, u32 item class id) -> out: the flask inventory's first slot with
+// a flask of that class and charges for a use.
+inline constexpr std::string_view kFindFlaskOfClassAob =
+    "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 30 45 8B F8 48 8B EA "
+    "4C 8B F1 48 8D 8A B8 01 00 00 4C 8B 81 50 01 00 00 48 8B 81 58 01 00 00 49 2B C0";
+struct FlaskSlotFound {
+    std::uint32_t slot;
+    std::uint8_t found;
+    std::uint8_t pad[3];
+};
+// The item class ids it takes (item_get_class_id: ItemClasses row + 1).
+inline constexpr std::uint32_t kItemClassLifeFlask = 1;
+inline constexpr std::uint32_t kItemClassManaFlask = 2;
+// Sessions::ClientInstanceSession::use_flask_slot(session, u32 slot) -> u8:
+// 0 used, 1 sent with no charges, 2 no flask there or nothing sent.
+inline constexpr std::string_view kUseFlaskSlotAob =
+    "48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 55 41 56 41 57 48 8D 6C 24 F0 48 81 EC 10 01 00 "
+    "00 44 8B FA 4C 8B F1 48 81 C1 B8 01 00 00 4C 8B 81 50 01 00 00 48 8B 81 58 01 00 00 49 2B C0";
+// States::InGameState::open_escape_menu(InGameState*): what Esc does with no
+// panel open (the EscapeState pushed, which pauses; in town the floating
+// menu).
+inline constexpr std::string_view kOpenEscapeMenuAob =
+    "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 50 48 8B F9 E8 ?? ?? ?? ?? 84 C0 0F "
+    "84 ?? ?? ?? ?? 80 BF 18 03 00 00 00 74 ?? 48 8D 9F F0 02 00 00";
+
 // ---- ClientGameWorld (entities.md, world.md, control-flow.md)
 // ----------------
 
@@ -361,6 +390,14 @@ inline constexpr std::uint32_t kPatternWidth = 0x20;
 inline constexpr std::uint32_t kPatternLength = 0x24;
 inline constexpr std::uint32_t kPatternAngle = 0x28;
 inline constexpr std::uint32_t kPatternDetached = 0xA9;  // u8 is_detached
+// Where a melee action swings (MeleeAttackAction.swing, a SwingInfo):
+// Actions::MeleeAttackAction::init_swing sets it as the action starts, and
+// start_damage_pattern again only for a pattern that defers its prediction;
+// the hits (Actions::MeleeAttackAction::PushSwingConeInternal, ...) lay the
+// pattern from its origin along its direction (grid, i32 x, y each).
+inline constexpr std::uint32_t kMeleeActionSwing = 0x500;  // SwingInfo*
+inline constexpr std::uint32_t kSwingOrigin = 0x10;
+inline constexpr std::uint32_t kSwingDirection = 0x18;
 inline constexpr std::uint32_t kEventTime = 0x0C;   // f32 s, the track's position
 inline constexpr std::uint32_t kEventName = 0x18;   // std::string
 inline constexpr std::uint32_t kEventHash = 0x38;   // u16: name hash | 0x8000

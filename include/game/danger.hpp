@@ -13,8 +13,8 @@
 //   variety's maximum attack distance plus their size, flat at their height
 //   (laid on the terrain, a ring that wide would jump at every ledge);
 // - hostile monsters' attacks under way: a melee swing's first damage
-//   pattern (cone, rectangle, circle or sector) from the monster towards its
-//   aim, and a delayed geometry hit's shape (circle, cone, rectangle) where
+//   pattern (cone, rectangle, circle or sector) from where and the way its
+//   swing was set as it started, and a delayed geometry hit's shape (circle, cone, rectangle) where
 //   it lands, each filling outwards until the hit, whole and red while it
 //   hits; any other attack a line to its aim and a marker there filling up
 //   until the hit; amber as it starts, red as it lands;

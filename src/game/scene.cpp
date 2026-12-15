@@ -37,6 +37,21 @@ double now_s() {
         .count();
 }
 
+// The VitalPool at `pool`, its max less the reservation as
+// VitalPool::get_reserved counts it (flat plus ceil(pct * max / 10000)).
+std::optional<Pool> read_pool(uintptr_t pool) {
+    const auto current = read<std::int32_t>(pool + o::kPoolCurrent);
+    const auto max = read<std::int32_t>(pool + o::kPoolMax);
+    const auto flat = read<std::int32_t>(pool + o::kPoolReservedFlat);
+    const auto pct = read<std::int32_t>(pool + o::kPoolReservedPct);
+    if (!current || !max || !flat || !pct) {
+        return std::nullopt;
+    }
+    const std::int64_t by_pct = (static_cast<std::int64_t>(*pct) * *max + 9999) / 10000;
+    const auto unreserved = static_cast<int>(std::max<std::int64_t>(*max - *flat - by_pct, 0));
+    return Pool{*current, unreserved};
+}
+
 // The game's getters of a delayed geometry hit's sizes (offsets.hpp), found
 // once; null with `why` when one is not.
 struct GeometrySites {
@@ -304,6 +319,19 @@ const Scene& Reader::read_scene() {
     }
     s.player_x = *wx / o::kWorldPerGrid;
     s.player_y = *wy / o::kWorldPerGrid;
+    const uintptr_t life = index_.find(r.player, "Life");
+    const auto life_pool = read_pool(life + o::kLifeLife);
+    const auto mana_pool = read_pool(life + o::kLifeMana);
+    const auto es_pool = read_pool(life + o::kLifeEs);
+    const auto paused = read<std::uint8_t>(r.world + o::kWorldPaused);
+    if (!life_pool || !mana_pool || !es_pool || !paused) {
+        s.why = "the player's life or the world's pause is unreadable";
+        return s;
+    }
+    s.life = *life_pool;
+    s.mana = *mana_pool;
+    s.es = *es_pool;
+    s.paused = *paused != 0;
     log_action(r.player);
     if (const double t = now_s(); t - marks_at_ >= kMarksEvery) {
         marks_at_ = t;
@@ -549,6 +577,8 @@ void Reader::read_attacks() {
             log_skipped(k.entity, action, "no animation", d);
         } else if (r == AttackRead::NoContact) {
             log_skipped(k.entity, action, "no contact event, no melee pattern", d);
+        } else if (r == AttackRead::NoSwing) {
+            log_skipped(k.entity, action, "melee swing's origin or direction not read", d);
         }
         read_detached(k.entity, id, d, now);
     }
@@ -1066,6 +1096,24 @@ Reader::AttackRead Reader::read_attack(uintptr_t entity, float distance, Attack*
         return AttackRead::Past;
     }
 
+    out->hit_at = now_s() + (contact - *pos) / rate;
+    out->wind_up = (contact - since) / rate;
+    // A melee swing (only melee actions have damage patterns) hits from
+    // where and towards what its swing was set as it started, not towards
+    // where its target has gone since ("Melee").
+    if (out->shaped) {
+        const uintptr_t swing = read_ptr(action + o::kMeleeActionSwing);
+        const auto origin = swing != 0 ? cell_at(swing + o::kSwingOrigin) : std::nullopt;
+        const auto dir = swing != 0 ? cell_at(swing + o::kSwingDirection) : std::nullopt;
+        if (!origin || !dir || (dir->first == 0.0f && dir->second == 0.0f)) {
+            return AttackRead::NoSwing;
+        }
+        out->x = origin->first;
+        out->y = origin->second;
+        out->aim_x = out->x + dir->first;
+        out->aim_y = out->y + dir->second;
+        return AttackRead::Drawn;
+    }
     const auto at = grid_of(entity);
     if (!at) {
         return AttackRead::Idle;
@@ -1081,13 +1129,10 @@ Reader::AttackRead Reader::read_attack(uintptr_t entity, float distance, Attack*
         out->aim_y =
             static_cast<float>(read<std::int32_t>(action + o::kActionTargetGrid + 4).value_or(0));
     }
-    out->hit_at = now_s() + (contact - *pos) / rate;
-    out->wind_up = (contact - since) / rate;
     // A geometry spell being cast: its shape where it will land, else the
     // line to its aim.
     const auto type = read<std::uint16_t>(action + o::kActionTypeKey).value_or(0);
-    if (!out->shaped &&
-        (type == o::kActionTypeGeometryAttack || type == o::kActionTypeGeometrySpell)) {
+    if (type == o::kActionTypeGeometryAttack || type == o::kActionTypeGeometrySpell) {
         const Geometry& g = geometry(entity, action, distance);
         if (g.shaped) {
             Attack placed = *out;

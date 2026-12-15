@@ -356,6 +356,20 @@ The running action predicts the hit itself
 keeps the pattern it is swinging was not looked for, since the animation's
 patterns are enough.
 
+**Where a swing points is set as it starts**, not as it lands (confirmed from
+code): `Actions::MeleeAttackAction::init_swing` (from `OnStartAction`) sets
+`MeleeAttackAction.swing` (`SwingInfo`): `origin` the performer's cell,
+`direction` towards `Action.target_grid` (or the performer's facing). The hits
+(`PushSwingConeInternal` and the other `PushSwing*`) lay the pattern from
+`SwingInfo.origin` along `SwingInfo.direction`, so a target that moves away
+during the wind-up is no longer where the swing points. Only a pattern that
+defers its prediction (`DamagePattern.defer_damage_prediction`, or skill stat
+9033) sets both again as its window starts
+(`Actions::MeleeAttackAction::start_damage_pattern`). The overlay reads
+`SwingInfo` every frame, which follows both. Seen: the Mud Burrower boss's
+cleave (`MeleeMudBurrowerLeftCleave`), drawn towards the player as it moved,
+while the hit stayed where it started.
+
 ### Other classes
 
 - **DonutCircle**: `Actions::DonutCircle::OnStartAction` clones and detaches
