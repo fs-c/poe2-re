@@ -196,12 +196,12 @@ struct ClientGameWorld {
   uint8_t paused;                    /* 0x8C0 simulate forces dt to 0 when set (confirmed: code; confirmed live [0x6b1c55aa]: 1 with the game paused) */
   uint8_t _unk8c1[0x940 - 0x8C1];
   uint8_t tile_map[0x208];           /* 0x940 the ClientTileMap, embedded (world.md; a ClientTileMap, defined further down; its size is not known, 0x208 covers its known fields): Game::ClientGameWorld::get_tile_map (vslot 58) returns it, the ctor constructs it (confirmed: code) */
-  uint8_t _unkb48[0x1350 - 0xB48];
-  void *camera_nodes[12];            /* 0x1350 the GEAL camera nodes (zoom/pan/look-at): four containers of 3 pointers, used by vslots 92-103 (confirmed: code [0x6b1d2c23]; what each holds a guess) */
-  float camera_zoom_scale;           /* 0x13B0 InGameState::skip_camera_interpolation scales the reset zoom by it when non-negative (confirmed: code [0x6b1d2c23]) */
-  uint8_t _unk13b4[0x1400 - 0x13B4];
-  float camera_custom_speed;         /* 0x1400 GEAL's custom camera speed: vslots 104/105 (confirmed: code [0x6b1d2c23]) */
-  uint8_t _unk1404[0x1548 - 0x1404]; /* size 0x1548 (the ctor's allocation) */
+  uint8_t _unkb48[0x1368 - 0xB48];
+  void *camera_nodes[12];            /* 0x1368 the GEAL camera nodes (zoom/pan/look-at): four containers of 3 pointers, used by vslots 92-103 (confirmed: code [0x6b1d2c23]; what each holds a guess) */
+  float camera_zoom_scale;           /* 0x13C8 InGameState::skip_camera_interpolation scales the reset zoom by it when non-negative (confirmed: code [0x6b1d2c23]) */
+  uint8_t _unk13cc[0x1418 - 0x13CC];
+  float camera_custom_speed;         /* 0x1418 GEAL's custom camera speed: vslots 104/105 (confirmed: code [0x6b1d2c23]) */
+  uint8_t _unk141c[0x1560 - 0x141C]; /* size 0x1560 (States::InGameState::ConnectToInstance's allocation) [0x6b236ff9] */
 };
 
 /* Engine (0x2B0 bytes, at g_engine; name from its [ENGINE] logs). */
@@ -1890,7 +1890,9 @@ struct DamagePattern {
     uint32_t impact_type;             // 0x68
     uint32_t _6c;
     uint32_t weapon_sound_type_override; // 0x70
-    uint8_t _74[0x82 - 0x74];
+    uint8_t _74[0x80 - 0x74];
+    uint8_t index_within_animation;   // 0x80 its index into SwingInfo's initiator_swing_targets. confirmed: Actions::MeleeAttackAction::PredictDamage logs it by name [0x6b20cc8c]
+    uint8_t _81;
     uint8_t previous_patterns_to_exclude_from; // 0x82
     uint8_t exclusion_set;            // 0x83
     uint8_t _84[0xA0 - 0x84];
@@ -1924,9 +1926,9 @@ struct SwingInfo {
     IVec2 direction;                  // 0x18 grid: set with origin, Action.target_grid - origin (scaled to the reach), or the performer's facing; the hits lay the pattern along it
     uint8_t _20;                      // 0x20 constructor: 0
     uint8_t _21[7];
-    void *targets_begin;              // 0x28 vector<SwingTargets> (32 bytes each), indexed by DamagePattern.damage_statset_index; Actions::MeleeAttackAction::PredictDamage appends
-    void *targets_end;                // 0x30
-    void *targets_cap;                // 0x38
+    void *initiator_swing_targets_begin; // 0x28 vector<SwingTargets> (32 bytes each), indexed by DamagePattern.index_within_animation; Actions::MeleeAttackAction::PredictDamage appends, and logs it by name when its size is below that index [0x6b20cc8c]
+    void *initiator_swing_targets_end; // 0x30
+    void *initiator_swing_targets_cap; // 0x38
     IVec2 predicted_origin;           // 0x40 maybe_Actions::MeleeAttackAction::predict_swing_cone_sectors predicts from here instead of origin when it is not 0, 0 (the hits do not read it)
     uint8_t _48[0x60 - 0x48];
 };

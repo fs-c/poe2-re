@@ -11,7 +11,7 @@
 namespace poe2::game::off {
 
 // The PE TimeDateStamp of the build these are of.
-inline constexpr std::uint32_t kBuild = 0x6b1e2cdf;
+inline constexpr std::uint32_t kBuild = 0x6b236ff9;
 
 // ---- Globals (sites in .text; RIP-relative disp32 at +3, 7-byte insn) ------
 
@@ -807,19 +807,19 @@ inline constexpr std::uint32_t kInventoryItemCount = 0x190;
 // RVA from that name on a new build.
 
 // clang-format off
-inline constexpr std::uint32_t kVtTheGame = 0x3435968;  // TheGame::vftable
-inline constexpr std::uint32_t kVtInGameState = 0x3663a90;  // States::InGameState::vftable
-inline constexpr std::uint32_t kVtClientGameWorld = 0x39218f8;  // Game::ClientGameWorld::vftable
-inline constexpr std::uint32_t kVtGameSession = 0x3ab96d0;  // Sessions::ClientInstanceGameSession::vftable
-inline constexpr std::uint32_t kVtGameObject = 0x3a805e8;  // Game::GameObject::vftable
-inline constexpr std::uint32_t kVtLife = 0x3a85268;  // Game::Components::Life::vftable
+inline constexpr std::uint32_t kVtTheGame = 0x343eca8;  // TheGame::vftable
+inline constexpr std::uint32_t kVtInGameState = 0x366d860;  // States::InGameState::vftable
+inline constexpr std::uint32_t kVtClientGameWorld = 0x392da48;  // Game::ClientGameWorld::vftable
+inline constexpr std::uint32_t kVtGameSession = 0x3ac3080;  // Sessions::ClientInstanceGameSession::vftable
+inline constexpr std::uint32_t kVtGameObject = 0x3a8a170;  // Game::GameObject::vftable
+inline constexpr std::uint32_t kVtLife = 0x3a91f50;  // Game::Components::Life::vftable
 // The player's components are client subclasses (confirmed live).
-inline constexpr std::uint32_t kVtPlayer = 0x3933cd0;  // Game::Components::ClientPlayer::vftable
-inline constexpr std::uint32_t kVtStatsComponent = 0x3abd9a8;  // Game::Components::ClientInternalStats::vftable
-inline constexpr std::uint32_t kVtStatContainer = 0x3b49e48;  // maybe_StatContainer::vftable
-inline constexpr std::uint32_t kVtStatOverlay = 0x3b49620;  // maybe_StatOverlay::vftable
-inline constexpr std::uint32_t kVtMapView = 0x393c4c0;  // UI::Controls::InGame::MapView::vftable
-inline constexpr std::uint32_t kVtUserInterface = 0x3661520;  // UI::Controls::InGame::UserInterface_MouseAndKeyboard::vftable
+inline constexpr std::uint32_t kVtPlayer = 0x393be48;  // Game::Components::ClientPlayer::vftable
+inline constexpr std::uint32_t kVtStatsComponent = 0x3ac79a8;  // Game::Components::ClientInternalStats::vftable
+inline constexpr std::uint32_t kVtStatContainer = 0x3b54028;  // maybe_StatContainer::vftable
+inline constexpr std::uint32_t kVtStatOverlay = 0x3b537c8;  // maybe_StatOverlay::vftable
+inline constexpr std::uint32_t kVtMapView = 0x3944c90;  // UI::Controls::InGame::MapView::vftable
+inline constexpr std::uint32_t kVtUserInterface = 0x3668ea8;  // UI::Controls::InGame::UserInterface_MouseAndKeyboard::vftable
 // clang-format on
 
 }  // namespace poe2::game::off
